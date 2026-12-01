@@ -11,3 +11,18 @@
  .root :global(.gu-table-actions){display:flex;flex-wrap:wrap;gap:7px}
  .root :global(.gu-table-actions .btn){min-height:42px}
 }
+.feedFooter{display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:10px;padding:18px 12px;color:#64748b;font-size:13px;text-align:center;min-height:64px}
+.photoTrigger{display:inline-flex;flex:none;padding:0;border:0;background:transparent;border-radius:10px;cursor:zoom-in;line-height:0}
+.photoTrigger:focus-visible,.photoControl:focus-visible{outline:2px solid #3278c5;outline-offset:3px}
+.photoDialog{position:fixed;inset:0;margin:auto;padding:0;border:0;border-radius:16px;width:min(94vw,1000px);max-width:94vw;max-height:92dvh;background:#151922;color:#fff;overflow:auto;box-shadow:0 20px 80px #0007}
+.photoDialog::backdrop{background:#000b}
+.photoContent{display:flex;flex-direction:column;gap:8px;padding:12px;max-height:92dvh;box-sizing:border-box}
+.photoHeader{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none;padding:2px 3px}
+.photoHeader>div{min-width:0;overflow-wrap:anywhere}
+.photoHeader strong,.photoHeader small{display:block;color:#fff}
+.photoHeader small{font-size:12px;opacity:.72;margin-top:4px}
+.photoControl{display:inline-grid;place-items:center;flex:none;width:44px;height:44px;border:1px solid #ffffff40;border-radius:10px;background:#ffffff12;color:#fff;cursor:pointer}
+.photoStage{display:grid;place-items:center;min-height:0;flex:1 1 auto;overflow:hidden}
+.photoStage img{display:block;width:100%;height:auto;max-height:calc(92dvh - 150px);object-fit:contain}
+.photoNav{display:flex;align-items:center;justify-content:center;gap:16px;flex:none;font-size:13px}
+@media(max-width:600px){.photoContent{padding:9px}.photoDialog{width:96vw;max-width:96vw}.photoStage img{max-height:calc(92dvh - 145px)}}

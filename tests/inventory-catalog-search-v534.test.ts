@@ -42,5 +42,8 @@ test('editing inventory query clears stale global error; success clears the prev
  const filters=read('src/components/GuInventoryFilters.tsx');
  assert.match(filters,/clearError\(\)/);
  assert.match(ui,/if\(!cancelled\)\{setCatalogData\(result\);setErr\(''\);\}/);
- assert.match(ui,/matchesInventoryCode\(i.hangerCode,query\)/);
+ const feed=read('src/components/GuInventoryScroll.tsx');
+ assert.match(feed,/params\.set\('q',query\.trim\(\)\)/);
+ assert.match(feed,/error:''/);
+ assert.match(ui,/inventoryFeed\.items/);
 });

@@ -14,5 +14,5 @@ test('Inventory filters, CSS layout, and image fingerprint are imported in page'
  assert.match(page,/import\s*\{imageSignature\}\s*from\s*['"]@\/lib\/visual-image['"]/);
  assert.match(page,/import\s*\{GuInventoryFilters\}\s*from\s*['"]@\/components\/GuInventoryFilters['"]/);
  assert.match(page,/import\s+inventoryLayout\s+from\s*['"]@\/components\/GuInventoryTable\.module\.css['"]/);
- assert.match(page,/setQuery=\{\(v:string\)=>/);
+ assert.match(page,/setQuery=\{setQuery\}/);
 });
