@@ -31,7 +31,7 @@ import {GuMoneyInput} from '@/components/GuMoneyInput';
 import {GuBulkInventory} from '@/components/GuBulkInventory';
 import {GuPwaSetup,GuInstallApp} from '@/components/GuPwa';
 import {GuStaffShifts} from '@/components/GuStaffShifts';
-import {calendarItemState,type CalendarFilter} from '@/lib/smart-calendar';
+import {type CalendarFilter} from '@/lib/smart-calendar';
 import {getProductCode} from '@/lib/hanger-code';
 import {orderCreatorName} from '@/lib/order-creator';
 import {formatVNDateTime} from '@/lib/vn-datetime';
@@ -41,13 +41,14 @@ import {imageSignature} from '@/lib/visual-image';
 import {GuInventoryFilters} from '@/components/GuInventoryFilters';
 import inventoryLayout from '@/components/GuInventoryTable.module.css';
 import {useInventoryScroll} from '@/components/GuInventoryScroll';
+import {useCalendarScroll} from '@/components/GuCalendarScroll';
 import {GuProductPhotoPreview,previewableProductPhotos} from '@/components/GuProductPhotoPreview';
 import {isCameraCategory} from '@/lib/camera-rental';
 import {orderGroup,productGroup,type RentalGroup} from '@/lib/order-group';
 import {cameraLateAlert,cameraLiveQuote} from '@/lib/camera-live-status';
 import calendarUi from '@/components/GuCalendarTimeline.module.css';
 import bookingStyle from '@/components/GuV5Booking.module.css';
-import {calendarDayTone,calendarSlotState,sortCalendarProductsForDay} from '@/lib/calendar-presentation';
+import {calendarDayTone,calendarSlotState} from '@/lib/calendar-presentation';
 
 type Page = 'visual'|'reviews'|'overview'|'calendar'|'camera-calendar'|'orders'|'inventory'|'laundry'|'customers'|'reports'|'staff'|'shifts'|'audit'|'system';
 type Modal = 'booking'|'item'|'customer'|'category'|'detail'|null;
@@ -81,25 +82,12 @@ const prettyDay=(iso:string)=>{try{return new Date(iso+'T00:00:00Z').toLocaleDat
 const initials=(s:string)=>s.trim().split(/\s+/).slice(-2).map(x=>x[0]||'').join('').toUpperCase();
 const fmtShort=(iso:string)=>new Date(iso+'T00:00:00Z').toLocaleDateString('vi-VN',{day:'2-digit',month:'short',timeZone:'UTC'});
 const shortMoney=(n:number)=>n>=1_000_000?(n/1_000_000).toLocaleString('vi-VN',{maximumFractionDigits:1})+'tr':n>=1000?Math.round(n/1000)+'k':String(n);
-const digitsOnly=(value:string)=>value.replace(/\D/g,'');
-const trailingCodeDigits=(value:string)=>digitsOnly(value).replace(/^0+/,'');
 const calendarCellTime=(order:RentalOrder)=>{
   const pickup=vnDisplayHour(pickupForDisplay(order));
   const returnHour=vnDisplayHour(order.returnAt);
   const hasShortCameraPackage=order.lines.some(line=>line.cameraPackageHours===3||line.cameraPackageHours===6);
   return pickup===returnHour&&!hasShortCameraPackage?pickup:`${pickup} → ${returnHour}`;
 };
-const matchesCalendarSearch=(item:InventoryItem,orders:RentalOrder[],rawQuery:string)=>{
-  const query=rawQuery.trim();
-  if(!query)return true;
-  const productText=[item.name,item.category,item.color,getProductCode(item)||'',item.hangerCode||'',item.sku||''].join(' ');
-  const relatedOrders=orders.filter(order=>order.lines.some(line=>line.itemId===item.id));
-  const customerText=relatedOrders.map(order=>[order.customerName,order.customerPhone,order.code].join(' ')).join(' ');
-  const queryDigits=digitsOnly(query);
-  const codeDigits=trailingCodeDigits(getProductCode(item)||item.hangerCode||item.sku||'');
-  return matchesProductSearch(productText,query)||Boolean(queryDigits&&codeDigits.endsWith(queryDigits))||Boolean(customerText&&matchesProductSearch(customerText,query))||Boolean(queryDigits&&digitsOnly(customerText).includes(queryDigits));
-};
-
 export default function Home() {
   const [user,setUser]=useState<User|null>(null);
   const [authReady,setAuthReady]=useState(false);
@@ -152,15 +140,8 @@ export default function Home() {
   const [calendarCategory,setCalendarCategory]=useState('ALL');
   const [calendarStatus,setCalendarStatus]=useState<CalendarFilter>('ALL');
   const [calendarCreator,setCalendarCreator]=useState('ALL');
-  const [calendarRemote,setCalendarRemote]=useState<InventoryItem[]>([]);
-  const [calendarLoaded,setCalendarLoaded]=useState(false);
-  const [calendarPage,setCalendarPage]=useState(1);
-  const [calendarTotalPages,setCalendarTotalPages]=useState(1);
-  const [calendarTotal,setCalendarTotal]=useState(0);
   const [calendarQuery,setCalendarQuery]=useState('');
   const [calendarReload,setCalendarReload]=useState(0);
-  const [calendarOrderRows,setCalendarOrderRows]=useState<RentalOrder[]|null>(null);
-  const [calendarOrderScope,setCalendarOrderScope]=useState('');
   const [nearestLoading,setNearestLoading]=useState<string|null>(null);
   const [nearestResult,setNearestResult]=useState<{itemId:string;nextPickupDate:string|null;nextReturnDate:string|null;reason:string}|null>(null);
   const [taskView,setTaskView]=useState<'ALL'|'PICKUP_TODAY'|'RETURN_TODAY'|'OVERDUE'>('ALL');
@@ -217,7 +198,9 @@ export default function Home() {
     return json as T;
   },[]);
   const inventoryFeed=useInventoryScroll(Boolean(user&&data&&page==='inventory'&&inventoryTab==='list'),{uid:user?.uid||'',query,status:itemStatus,category:inventoryCategory,reload:catalogReload},api);
-  useEffect(()=>{if(page!=='inventory'||inventoryTab!=='list'||!user||!data)setProductPreview(null);},[page,inventoryTab,user?.uid,data?.me.uid]);
+  const calendarScope=new URLSearchParams({start:calendarStart,group:page==='camera-calendar'?'CAMERA':'CLOTHING',q:calendarQuery.trim(),category:calendarCategory,status:calendarStatus,creator:calendarCreator}).toString();
+  const calendarFeed=useCalendarScroll(Boolean(user&&data&&['calendar','camera-calendar'].includes(page)),user?.uid||'',calendarScope,JSON.stringify([catalogReload,calendarReload,minuteTick]),api);
+  useEffect(()=>{setProductPreview(null);setCalendarProductPeek(null);setCalendarMatches(null);},[page,inventoryTab,user?.uid,data?.me.uid]);
   const sessionCheck=useCallback(async(loadDashboard=false)=>{
     try{
       const access=await api<{role:'admin'|'staff';name:string;access:'WORK'|'REGISTER'|'DENIED';message:string|null;shift?:{allowedUntil:string|null;grace:boolean;activeSlot:string|null;shiftEndedAt:string|null}|null}>('v5/session');
@@ -309,47 +292,8 @@ export default function Home() {
       .catch(e=>{if(!cancelled)setReportNote(e instanceof Error?e.message:'Chưa có báo cáo.');});
     return()=>{cancelled=true;};
   },[user,data?.me.role,page,api,minuteTick]);
-  // Changing the calendar group resets to the globally sorted first page.
-  useEffect(()=>{
-    setCalendarRemote([]);setCalendarOrderRows(null);setCalendarOrderScope('');setCalendarLoaded(false);
-    setCalendarPage(1);setCalendarTotalPages(1);setCalendarTotal(0);
-    setCalendarCategory('ALL');setCalendarCreator('ALL');setNearestResult(null);
-  },[page]);
-  useEffect(()=>{setCalendarPage(1);},[calendarStart,calendarQuery,calendarCategory,calendarStatus,calendarCreator]);
-  useEffect(()=>{
-    if(!user||!['calendar','camera-calendar'].includes(page))return;
-    const key=['cal-global',user.uid,page,calendarStart,calendarQuery.trim(),calendarCategory,calendarStatus,calendarCreator,calendarPage,catalogReload,calendarReload,
-      minuteTick].join(':');
-    type CalPage={results:InventoryItem[];page:number;totalPages:number;total:number;hasMore:boolean};
-    const previous=cached<CalPage>(key);
-    const usePage=(r:CalPage)=>{
-      setCalendarRemote(r.results);setCalendarLoaded(true);
-      setCalendarTotalPages(r.totalPages);setCalendarTotal(r.total);
-      if(r.page!==calendarPage)setCalendarPage(r.page);
-    };
-    if(previous){usePage(previous.value);if(previous.fresh)return;}
-    let cancelled=false;
-    const timer=setTimeout(()=>{
-      const params=new URLSearchParams({start:calendarStart,group:page==='camera-calendar'?'CAMERA':'CLOTHING',page:String(calendarPage),q:calendarQuery.trim(),category:calendarCategory,status:calendarStatus,creator:calendarCreator});
-      api<CalPage>('calendar/page?'+params).then(r=>{saveCache(key,r);if(!cancelled)usePage(r);})
-       .catch(e=>{if(!cancelled){setCalendarRemote([]);setCalendarLoaded(true);setErr(e instanceof Error?e.message:'Không tải được thứ tự lịch toàn kho.');}});
-    },previous?0:200);
-    return()=>{cancelled=true;clearTimeout(timer);};
-  },[user,page,calendarStart,calendarQuery,calendarCategory,calendarStatus,calendarCreator,calendarPage,catalogReload,calendarReload,api,minuteTick]);
-  useEffect(()=>{
-    if(!user||!['calendar','camera-calendar'].includes(page)||!calendarRemote.length)return;
-    let cancelled=false;
-    const ids=calendarRemote.map(i=>i.id).slice(0,30).join(',');
-    const key=['cal-orders',user.uid,page,calendarStart,ids,calendarReload,minuteTick].join(':');
-    const scope=calendarStart+'|'+ids;
-    const previous=cached<RentalOrder[]>(key);
-    if(previous){setCalendarOrderRows(previous.value);setCalendarOrderScope(scope);if(previous.fresh)return;}
-    else setCalendarOrderScope(''); // Never display stale orders while a new scoped request is loading.
-    api<{orders:RentalOrder[]}>('calendar?start='+encodeURIComponent(calendarStart)+'&ids='+encodeURIComponent(ids))
-      .then(r=>{saveCache(key,r.orders);if(!cancelled){setCalendarOrderRows(r.orders);setCalendarOrderScope(scope);}})
-      .catch(e=>{if(!cancelled)setErr(e instanceof Error?e.message:'Không lấy được khóa lịch.');});
-    return()=>{cancelled=true;};
-  },[user,page,calendarStart,calendarRemote,calendarReload,api,minuteTick]);
+  useEffect(()=>{setCalendarCategory('ALL');setCalendarCreator('ALL');},[page]);
+  useEffect(()=>{setNearestResult(null);},[calendarScope]);
   useEffect(()=>{if(!user){setRemoteLatePickups([]);setRemoteLateReturns([]);setRiskFetchError(false);return;}let live=true;
     const pull=async()=>{try{
       const r=await api<{risks:Array<{itemId:string;heldOrderId:string;nextOrderId:string}>;latePickups:LatePickupAlert[];lateReturns:LateReturnAlert[]}>('v5/return-risk');
@@ -450,8 +394,7 @@ export default function Home() {
   },[reportDaily,reportMode,today]);
   const chartMax=Math.max(1,...chartRows.map(r=>r.value));
   const calendarDays=Array.from({length:7},(_,i)=>addDays(calendarStart,i));
-  const currentCalendarScope=calendarStart+'|'+(calendarLoaded?calendarRemote:[]).map(i=>i.id).slice(0,30).join(',');
-  const calendarActive=calendarOrderScope===currentCalendarScope?(calendarOrderRows??[]):[];
+  const calendarActive=calendarFeed.stale?[]:calendarFeed.orders; // Items and booking details are committed as one scoped snapshot.
   const calendarOverdue=calendarActive.filter(isOverdue);
   // Unfinished orders are an operational queue, separate from dated calendar
   // occupancy. Build once per render so both desktop/mobile show the same alert.
@@ -475,15 +418,12 @@ export default function Home() {
     .map(o=>[o.uid,creatorNames[o.uid]||o.name] as [string,string])
     .filter(([id,name])=>Boolean(id)&&Boolean(name.trim()))
     .sort((a,b)=>a[1].localeCompare(b[1],'vi'));
-  const calendarBaseItems=calendarLoaded?calendarRemote:[];
-  const calendarSearchPool=calendarBaseItems;
-  const calendarFilteredItems=calendarSearchPool.filter(i=>productGroup(i.category)===(page==='camera-calendar'?'CAMERA':'CLOTHING')&&(calendarCategory==='ALL'||i.category===calendarCategory)&&
-    (calendarCreator==='ALL'||calendarActive.some(o=>o.createdBy===calendarCreator&&o.lines.some(l=>l.itemId===i.id)&&o.pickupDate<=calendarDays[6]&&o.returnDate>=calendarStart))&&
-    (calendarStatus==='ALL'||calendarItemState(i,calendarActive,calendarStart,7,today,Date.now())===calendarStatus)&&
-    matchesCalendarSearch(i,calendarActive,calendarQuery));
-  // Reorder ALL visible products using the first date on screen, not the next day's state.
-  // Desktop and mobile receive the same order. Switching dates recalculates the groups.
+  const calendarBaseItems=calendarFeed.items;
   const calendarItems=calendarBaseItems; // API filtered and sorted the entire inventory BEFORE pagination.
+  const renderCalendarPhoto=(item:InventoryItem)=>{
+    const paths=previewableProductPhotos(item.imagePaths);
+    return paths.length?<button type="button" className={inventoryLayout.photoTrigger} aria-label={'Phóng to ảnh '+item.name} title="Phóng to ảnh" onClick={()=>setProductPreview({name:item.name,paths})}><ProductImage paths={paths} className="gu-calendar-photo"/></button>:<ProductImage paths={item.imagePaths} className="gu-calendar-photo"/>;
+  };
   const findNearest=async(itemId:string)=>{
     setNearestLoading(itemId);setNearestResult(null);
     try {
@@ -497,6 +437,7 @@ export default function Home() {
   // Shared occupancy logic for desktop timeline and mobile product cards.
   // Keep both views on the exact same booking rules and click handlers.
   const renderCalendarCell=(item:InventoryItem,day:string,mobile=false)=>{
+    if(calendarFeed.stale)return <button key={day} type="button" className={'calendar-cell '+calendarUi.slot+' '+calendarUi.stateBlocked} disabled aria-label="Lịch đang chờ cập nhật">Chờ cập nhật</button>;
     const {matching,shown,late,pickupLate,warning:nextDayRisk,followupRisk,blocked,isPast,visual}=calendarSlotState(item,day,calendarActive,today,riskIds,Date.now());
     const displayStateLabel=late?'Trả trễ':pickupLate?(isPast?'Chưa nhận':'Quá giờ nhận'):
       shown?.status==='RESERVED'&&isPast?'Chưa nhận':
@@ -510,7 +451,7 @@ export default function Home() {
       if(matching.length>1){setCalendarMatches(matching);return;}
       if(shown){openDetail(shown);return;}
       if(followupRisk&&day>today&&!window.confirm('Sản phẩm có đơn cũ chưa tất toán hoặc chưa xác nhận trả. Bạn có thể tạo lịch tương lai nhưng PHẢI kiểm tra hàng thực tế trước khi bàn giao. Tiếp tục?'))return;
-      openBooking(day===today?'PICKUP':'RESERVE',item.id,day);
+      openBooking(day===today?'PICKUP':'RESERVE',item.id,day,undefined,'','',productGroup(item.category));
     }}>
       {mobile&&<span className="gu-calendar-cell-date"><strong>{week}</strong><small>{day.slice(8,10)}/{day.slice(5,7)}</small></span>}
       {visual.className==='stateFree'?<span className={calendarUi.freeAction} aria-hidden="true">+</span>:<span className={'gu-calendar-cell-result '+calendarUi.stateLabel}>{displayStateLabel}</span>}
@@ -604,7 +545,7 @@ export default function Home() {
         </>}
         {['calendar','camera-calendar'].includes(page)&&<>
           <div className="page-intro"><div><div className="eyebrow">LỊCH THEO NGÀY / THÁNG / NĂM</div><h1>{page==='camera-calendar'?'Lịch máy ảnh':'Lịch cho thuê'}</h1></div><div className="action-row"><button className="btn btn-white" onClick={()=>openBooking('RESERVE')}><CalendarDays size={17}/> Đặt lịch trước</button><button className="btn btn-dark" onClick={()=>openBooking('PICKUP')}><Plus size={18}/> Giao ngay</button></div></div>
-          <div className="gu-catalog-pager gu-calendar-pager"><div className="gu-search-wrap"><Search size={15}/><input className="input" value={calendarQuery} onChange={e=>setCalendarQuery(e.target.value)} placeholder="Tìm tên sản phẩm, mã GU-00234 / 234, khách đang thuê hoặc SĐT…"/></div><nav className="gu-pager-actions" aria-label="Phân trang lịch thuê"><button type="button" className="btn btn-white" disabled={calendarPage<=1} onClick={()=>setCalendarPage(1)}>Trang đầu</button><button type="button" className="btn btn-white" disabled={calendarPage<=1} onClick={()=>setCalendarPage(p=>Math.max(1,p-1))}><ChevronLeft size={14}/> Trang trước</button><span className="gu-page-indicator" aria-live="polite">Trang {calendarPage} / {calendarTotalPages} · {calendarTotal} món</span><button type="button" className="btn btn-white" disabled={calendarPage>=calendarTotalPages} onClick={()=>setCalendarPage(p=>Math.min(calendarTotalPages,p+1))}>Trang sau <ChevronRight size={14}/></button></nav></div>
+          <div className="gu-catalog-pager gu-calendar-pager"><div className="gu-search-wrap"><Search size={15}/><input className="input" value={calendarQuery} onChange={e=>setCalendarQuery(e.target.value)} placeholder="Tìm tên sản phẩm, mã GU-00234 / 234, khách đang thuê hoặc SĐT…"/></div><span className="gu-page-indicator" aria-live="polite">{calendarFeed.pages?`${calendarItems.length} / ${calendarFeed.total} món`:'Đang tải lịch…'}</span></div>
 
           {page==='camera-calendar'&&cameraOverdueOrders.length>0&&<div role="status" className="gu-camera-overdue-summary"><BellRing size={19}/><div><strong>{cameraOverdueOrders.length} đơn máy ảnh quá giờ trả</strong><span>{cameraOverdueOrders.slice(0,3).map(o=>`${o.customerName} · trễ ${cameraLateAlert(o,Date.now())?.lateMinutes||0} phút`).join(' · ')}. Mở đơn để xem tiền tạm tính và nhận trả để chốt phí.</span></div></div>}
           <section className="panel calendar-panel"><div className="calendar-toolbar gu-calendar-toolbar-v532">
@@ -623,19 +564,20 @@ export default function Home() {
           <div className="calendar-scroll gu-calendar-desktop"><div className={'calendar-grid '+calendarUi.grid}><div className="calendar-corner">SẢN PHẨM / NGÀY</div>
             {calendarDays.map(d=>{const tone=calendarDayTone(d,today);return <div key={d} className={'calendar-day '+calendarUi.dayHeader+' '+(tone?calendarUi[tone]:'')}><span>{new Date(d+'T00:00:00Z').toLocaleDateString('vi-VN',{weekday:'short',timeZone:'UTC'})}</span><strong>{prettyDay(d)}</strong></div>;})}
             {calendarItems.map(item=><div className={'calendar-row '+(unresolvedByItem.has(item.id)?'gu-calendar-has-pending ':'')+(calendarOverdue.some(o=>o.lines.some(l=>l.itemId===item.id))?'overdue-row':'')} key={item.id}>
-              <div className="calendar-item"><ProductImage paths={item.imagePaths} className="gu-calendar-photo"/><div className={calendarUi.productText}><button type="button" className={calendarUi.productNameButton} title={'Xem đầy đủ: '+item.name} aria-label={'Xem tên và mã đầy đủ của '+item.name} onClick={()=>setCalendarProductPeek(item)}><strong className={calendarUi.productName}>{item.name}</strong></button><span className={calendarUi.productCode} title={'Mã SP: '+(getProductCode(item)||'chưa cấp')}>{getProductCode(item)||'Chưa có mã'}</span>{[unresolvedByItem.get(item.id)].filter((o):o is RentalOrder=>Boolean(o)).map(o=><button key={o.id} type="button" className="gu-calendar-pending-action" title={'Mở đơn chưa hoàn tất '+o.code} onClick={()=>openDetail(o)}>{o.status==='PICKED_UP'?'⚠ Chưa trả · Xử lý':'⚠ Chưa nhận · Xử lý'}</button>)}<button type="button" className="gu-nearest-link" disabled={nearestLoading===item.id} onClick={()=>void findNearest(item.id)}><CalendarSearch size={12}/> {nearestLoading===item.id?'Đang tìm…':'Ngày trống gần nhất'}</button>{nearestResult?.itemId===item.id&&<small className="gu-nearest-inline">{nearestResult.nextPickupDate?`Trống: ${prettyDay(nearestResult.nextPickupDate)}`:nearestResult.reason}</small>}</div></div>
+              <div className="calendar-item">{renderCalendarPhoto(item)}<div className={calendarUi.productText}><button type="button" className={calendarUi.productNameButton} title={'Xem đầy đủ: '+item.name} aria-label={'Xem tên và mã đầy đủ của '+item.name} onClick={()=>setCalendarProductPeek(item)}><strong className={calendarUi.productName}>{item.name}</strong></button><span className={calendarUi.productCode} title={'Mã SP: '+(getProductCode(item)||'chưa cấp')}>{getProductCode(item)||'Chưa có mã'}</span>{[unresolvedByItem.get(item.id)].filter((o):o is RentalOrder=>Boolean(o)).map(o=><button key={o.id} type="button" className="gu-calendar-pending-action" title={'Mở đơn chưa hoàn tất '+o.code} onClick={()=>openDetail(o)}>{o.status==='PICKED_UP'?'⚠ Chưa trả · Xử lý':'⚠ Chưa nhận · Xử lý'}</button>)}<button type="button" className="gu-nearest-link" disabled={calendarFeed.stale||nearestLoading===item.id} onClick={()=>void findNearest(item.id)}><CalendarSearch size={12}/> {nearestLoading===item.id?'Đang tìm…':'Ngày trống gần nhất'}</button>{nearestResult?.itemId===item.id&&<small className="gu-nearest-inline">{nearestResult.nextPickupDate?`Trống: ${prettyDay(nearestResult.nextPickupDate)}`:nearestResult.reason}</small>}</div></div>
               {calendarDays.map(day=>{const tone=calendarDayTone(day,today);return <div key={day} className={calendarUi.dayTrack+' '+(tone?calendarUi[tone]:'')}>{renderCalendarCell(item,day)}</div>;})}
             </div>)}
-            {!calendarItems.length&&<div className="calendar-no-items">Không có sản phẩm trong danh mục đang chọn.</div>}
+            {!calendarFeed.stale&&!calendarFeed.error&&!calendarItems.length&&<div className="calendar-no-items">Không có sản phẩm trong danh mục đang chọn.</div>}
           </div></div>
           <div className="gu-mobile-calendar" aria-label="Lịch thuê sản phẩm trên điện thoại">
             {calendarItems.map(item=><article className="gu-mobile-calendar-card" key={item.id}>
-              <div className="gu-mobile-calendar-product"><ProductImage paths={item.imagePaths} className="gu-calendar-photo"/><div className="gu-mobile-calendar-product-info"><button type="button" className={calendarUi.mobileProductName} title={'Xem đầy đủ: '+item.name} onClick={()=>setCalendarProductPeek(item)}>{item.name}</button><span title={item.category}>{item.category}</span><span className={calendarUi.productCode}>{getProductCode(item)||'Chưa có mã'}</span>{[unresolvedByItem.get(item.id)].filter((o):o is RentalOrder=>Boolean(o)).map(o=><button key={o.id} type="button" className="gu-calendar-pending-action" title={'Mở đơn chưa hoàn tất '+o.code} onClick={()=>openDetail(o)}>{o.status==='PICKED_UP'?'⚠ Chưa trả · Xử lý':'⚠ Chưa nhận · Xử lý'}</button>)}<button type="button" className="gu-nearest-link" disabled={nearestLoading===item.id} onClick={()=>void findNearest(item.id)}><CalendarSearch size={13}/> {nearestLoading===item.id?'Đang tìm…':'Ngày trống gần nhất'}</button>{nearestResult?.itemId===item.id&&<small className="gu-nearest-inline">{nearestResult.nextPickupDate?`Trống: ${prettyDay(nearestResult.nextPickupDate)}`:nearestResult.reason}</small>}</div></div>
+              <div className="gu-mobile-calendar-product">{renderCalendarPhoto(item)}<div className="gu-mobile-calendar-product-info"><button type="button" className={calendarUi.mobileProductName} title={'Xem đầy đủ: '+item.name} onClick={()=>setCalendarProductPeek(item)}>{item.name}</button><span title={item.category}>{item.category}</span><span className={calendarUi.productCode}>{getProductCode(item)||'Chưa có mã'}</span>{[unresolvedByItem.get(item.id)].filter((o):o is RentalOrder=>Boolean(o)).map(o=><button key={o.id} type="button" className="gu-calendar-pending-action" title={'Mở đơn chưa hoàn tất '+o.code} onClick={()=>openDetail(o)}>{o.status==='PICKED_UP'?'⚠ Chưa trả · Xử lý':'⚠ Chưa nhận · Xử lý'}</button>)}<button type="button" className="gu-nearest-link" disabled={calendarFeed.stale||nearestLoading===item.id} onClick={()=>void findNearest(item.id)}><CalendarSearch size={13}/> {nearestLoading===item.id?'Đang tìm…':'Ngày trống gần nhất'}</button>{nearestResult?.itemId===item.id&&<small className="gu-nearest-inline">{nearestResult.nextPickupDate?`Trống: ${prettyDay(nearestResult.nextPickupDate)}`:nearestResult.reason}</small>}</div></div>
               <div className="gu-mobile-days-scroll" aria-label={'Cuộn ngày thuê của '+item.name} tabIndex={0}><div className="gu-mobile-days-grid">{calendarDays.map(day=>{const tone=calendarDayTone(day,today);return <div key={day} className={calendarUi.mobileTrack+' '+(tone?calendarUi[tone]:'')}>{renderCalendarCell(item,day,true)}</div>;})}</div></div>
             </article>)}
-            {!calendarItems.length&&<div className="calendar-no-items">Không có sản phẩm trong danh mục đang chọn.</div>}
+            {!calendarFeed.stale&&!calendarFeed.error&&!calendarItems.length&&<div className="calendar-no-items">Không có sản phẩm trong danh mục đang chọn.</div>}
           </div>
-          {nearestResult&&<div className="gu-nearest-result" aria-live="polite"><CalendarSearch size={19}/><div><strong>{items.find(i=>i.id===nearestResult.itemId)?.name||'Sản phẩm'}:</strong> {nearestResult.nextPickupDate?`trống từ ${prettyDay(nearestResult.nextPickupDate)} đến ${prettyDay(nearestResult.nextReturnDate!)}`:nearestResult.reason}</div>{nearestResult.nextPickupDate&&<button className="btn btn-dark" onClick={()=>openBooking(nearestResult.nextPickupDate===today?'PICKUP':'RESERVE',nearestResult.itemId,nearestResult.nextPickupDate!,nearestResult.nextReturnDate!,'09:00','09:00')}>Đặt ngày này</button>}<button className="icon-btn" title="Đóng" aria-label="Đóng kết quả" onClick={()=>setNearestResult(null)}><X size={16}/></button></div>}
+          <div ref={calendarFeed.sentinel} className={inventoryLayout.feedFooter} aria-live="polite"><span>{calendarFeed.error?calendarFeed.error:calendarFeed.stale?(calendarItems.length?'Đang cập nhật lịch đã tải…':'Đang tải lịch thuê…'):calendarFeed.loading?'Đang tải thêm sản phẩm…':calendarFeed.hasMore?`Đã tải ${calendarItems.length} / ${calendarFeed.total} món`:`Đã hiển thị toàn bộ ${calendarItems.length} món`}</span>{!calendarFeed.loading&&calendarFeed.error&&<><button type="button" className="btn btn-white" onClick={calendarFeed.loadMore}>Thử lại</button><button type="button" className="btn btn-white" onClick={calendarFeed.restart}>Tải lại lịch</button></>}{!calendarFeed.loading&&!calendarFeed.error&&calendarFeed.hasMore&&<button type="button" className="btn btn-white" onClick={calendarFeed.loadMore}>Tải thêm sản phẩm</button>}</div>
+          {nearestResult&&<div className="gu-nearest-result" aria-live="polite"><CalendarSearch size={19}/><div><strong>{items.find(i=>i.id===nearestResult.itemId)?.name||'Sản phẩm'}:</strong> {nearestResult.nextPickupDate?`trống từ ${prettyDay(nearestResult.nextPickupDate)} đến ${prettyDay(nearestResult.nextReturnDate!)}`:nearestResult.reason}</div>{nearestResult.nextPickupDate&&<button className="btn btn-dark" disabled={calendarFeed.stale} onClick={()=>openBooking(nearestResult.nextPickupDate===today?'PICKUP':'RESERVE',nearestResult.itemId,nearestResult.nextPickupDate!,nearestResult.nextReturnDate!,'09:00','09:00',page==='camera-calendar'?'CAMERA':'CLOTHING')}>Đặt ngày này</button>}<button className="icon-btn" title="Đóng" aria-label="Đóng kết quả" onClick={()=>setNearestResult(null)}><X size={16}/></button></div>}
           </section>
         </>}
         {['customers','orders'].includes(page)&&<div className="gu-catalog-pager" aria-live="polite"><span>{catalogLoading?'Đang cập nhật…':catalogData?`${page==='customers'?filteredCustomers.length:filteredOrders.length} kết quả đang hiển thị`:''}</span><button className="btn btn-white" type="button" disabled={catalogLoading||!catalogData?.hasMore} onClick={()=>setCatalogCursor(catalogData?.cursor||null)}>Trang kế tiếp <ChevronRight size={14}/></button><button className="btn btn-white" type="button" disabled={catalogLoading||!catalogCursor} onClick={()=>setCatalogCursor(null)}>Về trang đầu</button></div>}
@@ -671,10 +613,10 @@ export default function Home() {
     </nav>
 
 
-    {captureId&&<GuOrderCapture orderId={captureId} api={api} onClose={()=>setCaptureId(null)} onDone={async()=>{setCalendarOrderRows(null);setCalendarOrderScope('');setCalendarReload(v=>v+1);await refresh();setToast('Đã lưu giao/nhận. Lịch đang cập nhật.');}}/>}
+    {captureId&&<GuOrderCapture orderId={captureId} api={api} onClose={()=>setCaptureId(null)} onDone={async()=>{await refresh();setToast('Đã lưu giao/nhận. Lịch đang cập nhật.');}}/>}
     {evidenceItem&&data?.me.role==='admin' &&<GuEvidenceHistory item={evidenceItem} api={api} onClose={()=>setEvidenceItem(null)}/>}
-    {page==='inventory'&&inventoryTab==='list'&&productPreview&&<GuProductPhotoPreview name={productPreview.name} paths={productPreview.paths} onClose={()=>setProductPreview(null)}/>}
-    {calendarProductPeek&&<div className="modal-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setCalendarProductPeek(null)}}><div className={'modal '+calendarUi.peekDialog} role="dialog" aria-modal="true" aria-label="Tên và mã sản phẩm đầy đủ"><div className="modal-heading"><h2>Thông tin sản phẩm</h2><button type="button" className="icon-btn" aria-label="Đóng" onClick={()=>setCalendarProductPeek(null)}><X size={19}/></button></div><div className={calendarUi.peekBody}><ProductImage paths={calendarProductPeek.imagePaths} className="gu-calendar-photo"/><div><strong>{calendarProductPeek.name}</strong><span>{calendarProductPeek.category}</span><span className={calendarUi.productCode}>Mã: {getProductCode(calendarProductPeek)||'Chưa có mã'}</span></div></div></div></div>}
+    {((page==='inventory'&&inventoryTab==='list')||['calendar','camera-calendar'].includes(page))&&productPreview&&<GuProductPhotoPreview name={productPreview.name} paths={productPreview.paths} onClose={()=>setProductPreview(null)}/>}
+    {['calendar','camera-calendar'].includes(page)&&calendarProductPeek&&<div className="modal-overlay" onMouseDown={e=>{if(e.target===e.currentTarget)setCalendarProductPeek(null)}}><div className={'modal '+calendarUi.peekDialog} role="dialog" aria-modal="true" aria-label="Tên và mã sản phẩm đầy đủ"><div className="modal-heading"><h2>Thông tin sản phẩm</h2><button type="button" className="icon-btn" aria-label="Đóng" onClick={()=>setCalendarProductPeek(null)}><X size={19}/></button></div><div className={calendarUi.peekBody}>{renderCalendarPhoto(calendarProductPeek)}<div><strong>{calendarProductPeek.name}</strong><span>{calendarProductPeek.category}</span><span className={calendarUi.productCode}>Mã: {getProductCode(calendarProductPeek)||'Chưa có mã'}</span></div></div></div></div>}
     {calendarMatches&&<div className="modal-overlay"><div className="modal modal-wide" role="dialog" aria-modal="true" aria-label="Các lượt thuê cùng ngày"><div className="modal-heading"><h2>{calendarMatches.length} lượt thuê trong ngày</h2><button className="icon-btn" onClick={()=>setCalendarMatches(null)}><X size={19}/></button></div><div className="modal-body">{calendarMatches.map(o=><button type="button" key={o.id} className="gu-v5-job" onClick={()=>{setCalendarMatches(null);openDetail(o);}}><b>{o.code} · {o.customerName}</b><span>{pickupForDisplay(o)?formatVNDateTime(pickupForDisplay(o)!):prettyDay(o.pickupDate)} → {o.returnAt?formatVNDateTime(o.returnAt):prettyDay(o.returnDate)}</span><strong>Xem →</strong></button>)}</div></div></div>}
     {modal&&<div className="modal-overlay" onMouseDown={e=>{if(e.target===e.currentTarget&&!busy)setModal(null)}}><div className={'modal '+(modal==='booking'||modal==='detail'?'modal-wide':'')+(modal==='booking'?' '+bookingStyle.bookingDialog:'')} role="dialog" aria-modal="true" aria-label="Biểu mẫu"><div className="modal-heading"><div><div className="eyebrow">{modal==='booking'?(bookingGroup==='CAMERA'?'MÁY ẢNH':'TRANG PHỤC / PHỤ KIỆN'):'GU - THUÊ ĐỒ XINH'}</div><h2>{modal==='booking'?(bookingMode==='RESERVE'?'Đặt lịch trước':'Tạo đơn thuê'):modal==='item'?(editingItem?'Sửa sản phẩm':'Thêm sản phẩm'):modal==='customer'?'Thêm khách hàng':modal==='category'?(editingCategory?'Sửa danh mục':'Thêm danh mục'):'Chi tiết đơn thuê'}</h2></div><button className="icon-btn close-btn" onClick={()=>setModal(null)} aria-label="Đóng"><X size={20}/></button></div>
       {modal==='item'&&<form onSubmit={e=>{e.preventDefault();void saveStockItem();}} className="modal-body">{itemError&&<div className="inline-alert danger-alert" role="alert">{itemError}</div>}<div className="form-grid">

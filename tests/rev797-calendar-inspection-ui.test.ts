@@ -119,8 +119,11 @@ test('6092285 audit: calendar APIs and UI use bounded historical alerts and fres
  assert.match(detailRoute,/jsonb_array_elements/,'unresolved old orders must be individually retrievable');
  assert.match(detailRoute,/start<=today&&today<=dates\[6\]/);
  assert.match(smart,/calendarSlotState\(item,today,relevant,today/,'filter must reuse today slot urgency');
- assert.match(calendar,/setCalendarOrderScope\(scope\)/,'stale request cannot present unrelated page order list');
- assert.match(calendar,/calendarOrderScope===currentCalendarScope/);
+ const feed=load('src/components/GuCalendarScroll.tsx');
+ assert.match(feed,/session\.current!==s/,'stale requests cannot publish unrelated calendar snapshots');
+ assert.match(feed,/feed\.key===key/);
+ assert.match(calendar,/calendarFeed\.stale\?\[\]:calendarFeed\.orders/);
+ assert.match(calendar,/if\(calendarFeed\.stale\)return <button[^>]*disabled/);
  assert.match(calendar,/calendarReload,minuteTick/);
  assert.match(calendar,/followupRisk&&day>today&&!window\.confirm/,'future risky booking needs explicit warning');
 });

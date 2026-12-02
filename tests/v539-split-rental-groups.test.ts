@@ -50,7 +50,8 @@ test('đơn chung, lịch trang phục/phụ kiện và lịch máy ảnh tách 
  assert.match(page,/id:'orders',label:'Đơn thuê'/);
  assert.doesNotMatch(page,/id:'camera-orders'/);
  assert.match(page,/kind==='orders'\?'&rentalGroup=ALL'/);
- assert.match(page,/const calendarFilteredItems=calendarSearchPool\.filter\(i=>productGroup\(i\.category\)/);
+ assert.match(code('src/lib/calendar-global-page.ts'),/productGroup\(item\.category\)!==group/);
+ assert.match(page,/openBooking\(day===today\?'PICKUP':'RESERVE',item\.id,day,undefined,'','',productGroup\(item\.category\)\)/);
  assert.match(page,/group:page==='camera-calendar'\?'CAMERA':'CLOTHING'/);
  assert.match(catalog,/kind==='orders'&&requestedRentalGroup!=='ALL'/);
  assert.match(catalog,/collection=collection\.startAfter\(scan\.docs\[scan\.docs\.length-1\]\)/);
