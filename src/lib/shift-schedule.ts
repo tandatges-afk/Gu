@@ -34,10 +34,10 @@ export function registrationPeriod(now:Date){
  const today=vnDate(now);const weekday=dateUTC(today).getUTCDay();
  const thisSunday=addShiftDays(today,(7-weekday)%7);
  const mins=Number(vnHourMinute(now).slice(0,2))*60+Number(vnHourMinute(now).slice(3));
- const isOpen=weekday===0&&mins>=12*60&&mins<20*60;
- const sunday=weekday===0&&mins>=20*60?addShiftDays(today,7):thisSunday;
+ const isOpen=weekday===0&&mins>=12*60&&mins<23*60;
+ const sunday=weekday===0&&mins>=23*60?addShiftDays(today,7):thisSunday;
  const weekStart=addShiftDays(sunday,1);
- return {isOpen,weekStart,weekEnd:addShiftDays(weekStart,6),opensAt:sunday+'T12:00:00+07:00',closesAt:sunday+'T20:00:00+07:00'};
+ return {isOpen,weekStart,weekEnd:addShiftDays(weekStart,6),opensAt:sunday+'T12:00:00+07:00',closesAt:sunday+'T23:00:00+07:00'};
 }
 /** Admin can open registration early for the UPCOMING week, in exactly one 8-hour window. */
 export type EarlyRegistrationWindow={weekStart:string;opensAt:string;closesAt:string};

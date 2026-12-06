@@ -10,13 +10,20 @@ test('VN timezone and Monday across Sunday night',()=>{
  assert.equal(isoWeekMonday('2026-10-26'),'2026-10-26');
  assert.equal(shiftSlots(monday).length,21);
 });
-test('Sunday registration window 12:00 inclusive and 20:00 exclusive',()=>{
+test('Sunday registration window 12:00 inclusive and 23:00 exclusive',()=>{
  assert.equal(registrationPeriod(at('2026-10-25T04:59:59Z')).isOpen,false);
  assert.equal(registrationPeriod(at('2026-10-25T05:00:00Z')).isOpen,true);
  assert.equal(registrationPeriod(at('2026-10-25T12:59:59Z')).isOpen,true);
- assert.equal(registrationPeriod(at('2026-10-25T13:00:00Z')).isOpen,false);
+ assert.equal(registrationPeriod(at('2026-10-25T13:00:00Z')).isOpen,true);
+ assert.equal(registrationPeriod(at('2026-10-25T15:59:59Z')).isOpen,true);
+ assert.equal(registrationPeriod(at('2026-10-25T16:00:00Z')).isOpen,false);
  assert.equal(registrationPeriod(at('2026-10-25T12:00:00Z')).weekStart,monday);
- assert.equal(registrationPeriod(at('2026-10-25T13:00:00Z')).weekStart,'2026-11-02');
+ assert.equal(registrationPeriod(at('2026-10-25T15:59:59Z')).weekStart,monday);
+ assert.equal(registrationPeriod(at('2026-10-25T16:00:00Z')).weekStart,'2026-11-02');
+ assert.equal(registrationPeriod(at('2026-10-25T15:59:59Z')).closesAt,'2026-10-25T23:00:00+07:00');
+ assert.equal(registrationPeriod(at('2026-10-25T16:00:00Z')).opensAt,'2026-11-01T12:00:00+07:00');
+ assert.equal(registrationPeriod(at('2026-12-06T21:48:00+07:00')).weekStart,'2026-12-07');
+ assert.equal(registrationPeriod(at('2026-12-06T21:48:00+07:00')).isOpen,true);
  assert.equal(registrationPeriod(at('2026-10-20T00:00:00Z')).weekStart,monday);
 });
 test('minimum five DISTINCT work days (not five shifts in same day)',()=>{
