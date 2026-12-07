@@ -3,7 +3,7 @@ import {db} from '@/lib/firebase-admin';
 import {staffUser,handleError,ApiError,jsonBody} from '@/lib/http';
 import {auditInTransaction} from '@/lib/audit';
 import {activeRegistrationPeriod} from '@/lib/shift-registration-window';
-import {earlyWindow,upcomingRegistrationWeek,isoWeekMonday,vnDate,weekDays,shiftSlots,uniqueSelections,rosterStats,applyStaffPreference,requestedSeats,replaceAssignedSlot,swapAssignedSlots,extendAssignedSlot,overtimeAlerts,SHIFT_MAX_STAFF,type ShiftWeekRecord,type ShiftSeats,type ShiftSeat} from '@/lib/shift-schedule';
+import {effectiveRegistrationPeriod,upcomingRegistrationWeek,isoWeekMonday,vnDate,weekDays,shiftSlots,uniqueSelections,rosterStats,applyStaffPreference,requestedSeats,replaceAssignedSlot,swapAssignedSlots,extendAssignedSlot,overtimeAlerts,SHIFT_MAX_STAFF,type ShiftWeekRecord,type ShiftSeats,type ShiftSeat,type EarlyRegistrationWindow} from '@/lib/shift-schedule';
 export const runtime='nodejs';
 const noStore={'Cache-Control':'no-store'};
 function cleanSeats(value:unknown,monday:string):ShiftSeats{
@@ -19,8 +19,9 @@ export async function GET(req:NextRequest){
  try{
   const me=await staffUser(req,{allowSchedule:true});const now=new Date();const period=await activeRegistrationPeriod(now);
   const week=validWeek(new URL(req.url).searchParams.get('week')||(period.isOpen?period.weekStart:upcomingRegistrationWeek(now)));
-  if(me.role!=='admin'&&week!==period.weekStart&&week!==upcomingRegistrationWeek(now)&&week!==me.shift?.weekStart)throw new ApiError(403,'Chỉ xem được lịch tuần hiện tại hoặc tuần sắp mở.');
-  if(me.role!=='admin'&&!me.shift?.canWork&&!period.isOpen)throw new ApiError(403,'Chỉ xem đăng ký trong thời gian mở hoặc trong ca làm việc.');
+  if(me.role!=='admin'&&week!==period.weekStart&&week!==upcomingRegistrationWeek(now)&&week!==isoWeekMonday(vnDate(now)))throw new ApiError(403,'Chỉ xem được lịch tuần hiện tại hoặc tuần sắp mở.');
+  // Authenticated staff may read the current rota in registration-only mode. Work APIs remain gated.
+  if(me.role!=='admin'&&!me.shift?.canWork&&!period.isOpen&&week!==isoWeekMonday(vnDate(now)))throw new ApiError(403,'Chưa mở đăng ký tuần sau.');
   const snap=await db().collection('shiftWeeks').doc(week).get();const record=readWeek(snap.data(),week);const seats=record.seats,requests=requestedSeats(record);
   const registered=rosterStats(requests,week),assigned=rosterStats(seats,week);
   const staffStats=me.role==='admin'?await db().collection('staff').where('role','in',['staff','staff_mobile']).limit(300).get():null;
@@ -32,12 +33,15 @@ export async function PUT(req:NextRequest){
  try{
   const me=await staffUser(req,{allowSchedule:true});if(me.role!=='staff')throw new ApiError(403,'Chỉ nhân viên đăng ký ca.');
   const now=new Date();const period=await activeRegistrationPeriod(now);
-  if(!period.isOpen)throw new ApiError(403,'Chưa mở đăng ký ca, Admin có thể mở sớm 8 giờ cho tuần sau.');
+  if(!period.isOpen)throw new ApiError(403,'Chưa mở đăng ký ca hoặc Admin đã đóng đăng ký.');
   const input=await jsonBody(req);
   let selected:string[];try{selected=uniqueSelections(input.slotIds,period.weekStart);}catch(e){throw new ApiError(400,(e as Error).message);}
   const ref=db().collection('shiftWeeks').doc(period.weekStart);
   await db().runTransaction(async tx=>{
-   if(Date.now()>=Date.parse(period.closesAt))throw new ApiError(403,'Đã hết thời gian đăng ký ca.');
+   const checkTime=new Date();
+   const override=await tx.get(db().collection('shiftRegistrationWindows').doc(upcomingRegistrationWeek(checkTime)));
+   const live=effectiveRegistrationPeriod(checkTime,override.exists?override.data() as EarlyRegistrationWindow:null);
+   if(!live.isOpen||live.weekStart!==period.weekStart)throw new ApiError(403,'Đã đóng đăng ký ca.');
    const snap=await tx.get(ref),record=readWeek(snap.data(),period.weekStart);
    const requests=applyStaffPreference({weekStart:period.weekStart,requests:requestedSeats(record),uid:me.uid,name:me.name,slotIds:selected,now:now.toISOString()});
    // Registration does not modify assigned seats or grant work access.
@@ -47,13 +51,13 @@ export async function PUT(req:NextRequest){
   return NextResponse.json({ok:true,weekStart:period.weekStart,selected},{headers:noStore});
  }catch(e){return handleError(e,'PUT /api/shifts');}
 }
-/** Admin-controlled opening, each action lasts exactly 8 hours, with audit trail. */
+/** Admin-controlled registration override scoped to the upcoming week. */
 export async function POST(req:NextRequest){
  try{
   const me=await staffUser(req);if(me.role!=='admin')throw new ApiError(403,'Chỉ Admin được quản lý lịch ca.');
   const input=await jsonBody(req);
   const now=new Date();
-  if(input.action!=='OPEN_EARLY'){
+  if(!['OPEN_EARLY','OPEN_REGISTRATION','CLOSE_REGISTRATION','AUTO_REGISTRATION'].includes(String(input.action))){
    if(!['ASSIGN','SWAP','EXTEND'].includes(String(input.action)))throw new ApiError(400,'Thao tác không hợp lệ.');
    const week=validWeek(String(input.weekStart||''));
    if(week!==isoWeekMonday(vnDate(now))&&week!==upcomingRegistrationWeek(now))throw new ApiError(400,'Chỉ sửa tuần hiện tại hoặc tuần sau.');
@@ -86,14 +90,15 @@ export async function POST(req:NextRequest){
    });
    return NextResponse.json({ok:true},{headers:noStore});
   }
-  const week=upcomingRegistrationWeek(now),window=earlyWindow(now,week);
+  const week=upcomingRegistrationWeek(now);
   const ref=db().collection('shiftRegistrationWindows').doc(week);
+  const manual=input.action==='CLOSE_REGISTRATION'?'CLOSED':'OPEN';
+  const window={weekStart:week,opensAt:now.toISOString(),closesAt:week+'T00:00:00+07:00',manual};
   await db().runTransaction(async tx=>{
-   const old=await tx.get(ref);
-   if(old.exists&&Date.parse(String(old.data()?.closesAt||''))>now.getTime())throw new ApiError(409,'Đợt đăng ký sớm vẫn còn mở, không thể mở chồng.');
-   tx.set(ref,{...window,openedBy:me.uid,updatedAt:now.toISOString()});
-   auditInTransaction(tx,me,'SHIFT_OPEN_EARLY','shiftRegistrationWindows',week,'Admin mở đăng ký ca 8 giờ cho tuần '+week,now.toISOString());
+   if(input.action==='AUTO_REGISTRATION')tx.delete(ref);
+   else tx.set(ref,{...window,openedBy:me.uid,updatedAt:now.toISOString()});
+   auditInTransaction(tx,me,'SHIFT_'+String(input.action),'shiftRegistrationWindows',week,`Admin ${input.action==='AUTO_REGISTRATION'?'khôi phục khung giờ tự động':manual==='OPEN'?'mở đăng ký':'đóng đăng ký'} tuần ${week}`,now.toISOString());
   });
-  return NextResponse.json({ok:true,window},{headers:noStore});
+  return NextResponse.json({ok:true},{headers:noStore});
  }catch(e){return handleError(e,'POST /api/shifts');}
 }

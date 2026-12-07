@@ -1,3 +1,4 @@
+import {accessoryRate} from '@/lib/rental-pricing-v3';
 import {validVisualSignature,validVisualIndexEntries} from '@/lib/visual-index';
 import { NextRequest,NextResponse } from 'next/server';
 import {productSearchBigrams} from '@/lib/product-search';
@@ -46,6 +47,7 @@ export async function PATCH(req:NextRequest,ctx:{params:Promise<{id:string}>}) {
       const snap=await tx.get(ref);
       const [existingName,newNameEntry,migration]=editing?await Promise.all([tx.get(oldNameRef!),tx.get(nextNameRef!),tx.get(migrationRef!)]):[null,null,null];
       if(!snap.exists)throw new ApiError(404,'Không tìm thấy sản phẩm.');
+      if(snap.data()?.issueOrderId)throw new ApiError(409,'Sản phẩm đang có hồ sơ xử lý, Admin xử lý tại tab Đồ đang xử lý trước.');
       if(!updatingValue&&!editing&&snap.data()?.status==='RENTED')throw new ApiError(409,'Đồ đang cho thuê, chưa thể đổi trạng thái.');
       if(cleaned&&snap.data()?.status!=='LAUNDRY')throw new ApiError(409,'Chỉ xác nhận đã giặt khi sản phẩm đang giặt.');
       if(!updatingValue&&!cleaned&&!editing&&snap.data()?.status==='LAUNDRY')throw new ApiError(409,'Đồ đang giặt: phải dùng nút Đã giặt để đưa vào kho.');
@@ -66,7 +68,7 @@ export async function PATCH(req:NextRequest,ctx:{params:Promise<{id:string}>}) {
         if(camera&&me.role!=='admin')throw new ApiError(403,'Chỉ Admin được chỉnh máy ảnh.');
         if(Boolean(snap.data()?.cameraModel)!==camera)throw new ApiError(409,'Không đổi sản phẩm thường thành máy ảnh hoặc ngược lại. Hãy tạo một sản phẩm máy ảnh riêng.');
         if(camera&&(!isCameraModel(b.cameraModel)||b.cameraModel!==snap.data()?.cameraModel||b.cameraSerial!==snap.data()?.cameraSerial))throw new ApiError(409,'Model và serial đã gắn cố định với mã sản phẩm.');
-        const dailyRate=camera?0:rentalKind(category)==='ACCESSORY'?20000:50000;
+        const dailyRate=camera?0:rentalKind(category)==='ACCESSORY'?accessoryRate(b.dailyRate):50000;
         if(!isNonLaundryCategory(category)&&typeof b.requiresLaundry!=='boolean')throw new ApiError(400,'Vui lòng xác nhận việc giặt với trang phục.');
         const requiresLaundry=launderingForCategory(category,b.requiresLaundry===true);
         if(!Array.isArray(b.imagePaths)||b.imagePaths.length>5||b.imagePaths.some((url:unknown)=>typeof url!=='string'||!(snap.data()?.imagePaths||[]).includes(url)&&!validProductImageUrl(url,me.uid,process.env.CLOUDINARY_CLOUD_NAME||'')))throw new ApiError(400,'Ảnh sản phẩm không hợp lệ.');
@@ -122,6 +124,7 @@ export async function DELETE(req:NextRequest,ctx:{params:Promise<{id:string}>}){
         tx.get(db().collection('v5DayIntervals').where('itemId','==',id)),
       ]);
       if(!snap.exists)throw new ApiError(404,'Không tìm thấy sản phẩm.');
+      if(snap.data()?.issueOrderId)throw new ApiError(409,'Sản phẩm đang có hồ sơ xử lý.');
       if(snap.data()?.archivedAt)throw new ApiError(409,'Sản phẩm đã được lưu trữ.');
       if(snap.data()?.status!=='AVAILABLE' && snap.data()?.status!=='MAINTENANCE')throw new ApiError(409,'Chỉ được lưu trữ đồ rảnh hoặc bảo trì; đồ thuê, giặt, thất lạc phải xử lý trước.');
       if(!mayArchiveItem(legacyLocks.size>0,hourlyLocks.docs.map(d=>d.data())))

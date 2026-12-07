@@ -1,4 +1,5 @@
 'use client';
+import {hasPendingIssues} from '@/lib/rental-issues';
 import {useRef,useState} from 'react';
 import {Wallet,CheckCircle2} from 'lucide-react';
 import type {RentalOrder} from '@/lib/types';
@@ -22,7 +23,7 @@ export function GuOrderPaymentPanel({order,api,onPaid}:{order:RentalOrder;api:Ap
  // Retain the same UUID if a network request fails ambiguously; retry is idempotent.
  const pending=useRef<{requestId:string;amount:number}|null>(null);
  const collect=async(amount:number)=>{
-  if(busy||!Number.isSafeInteger(amount)||amount<=0||amount>due)return;
+  if(busy||hasPendingIssues(order)||!Number.isSafeInteger(amount)||amount<=0||amount>due)return;
   if(clothingPolicy&&!photoId){setError('Chụp chứng từ nhận tiền thuê trước khi ghi thu.');return;}
   if(!clothingPolicy&&method==='TRANSFER'&&reference.trim().length<4){setError('Cần nhập mã giao dịch chuyển khoản.');return;}
   setBusy(true);setError('');
@@ -33,6 +34,7 @@ export function GuOrderPaymentPanel({order,api,onPaid}:{order:RentalOrder;api:Ap
   }catch(e){setError(e instanceof Error?e.message:'Không lưu được tiền đã thu.');}
   finally{setBusy(false);}
  };
+ if(hasPendingIssues(order))return <p className={styles.warning}>Chưa chốt chi phí đồ đang xử lý. Không quyết toán lúc này.</p>;
  return <section className={styles.panel} aria-label="Thu tiền đơn thuê">
   <div className={styles.heading}><Wallet size={20}/><strong>Ghi nhận khoản khách thanh toán</strong></div>
   <details className="gu-optional-details"><summary>Chi tiết tiền thuê và phụ phí</summary><div className={styles.metrics}><span>Tiền thuê <b>{money(order.total)}</b></span><span>Phụ thu/đền bù <b>{money((order.compensationTotal||0)+(order.otherFeeTotal||0)+(order.lateFeeTotal||0))}</b></span><span>Đã thu <b>{money(order.paid)}</b></span></div></details>

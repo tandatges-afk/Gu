@@ -48,3 +48,12 @@ test('Calendar contains compound date field with explicit width override',()=>{
  const css=read('src/app/globals.css');
  assert.match(css,/\.gu-calendar-date-actions>\.gu-vn-date-only/);
 });
+
+test('Order search matches customer name, phone and code; staff cannot search closed orders',()=>{
+ const q=buildSubstringCatalogQuery({kind:'orders',term:'Nguyễn Đạt',take:40,activeOrdersOnly:true});
+ assert.ok(q.sql.includes("data->>'customerName'"));assert.ok(q.sql.includes("data->>'code'"));
+ assert.ok(q.sql.includes("IN ('RESERVED','PICKED_UP')"));assert.ok(q.params.includes('%nguyen dat%'));
+ const phone=buildSubstringCatalogQuery({kind:'orders',term:'090 123 4567',take:30});
+ assert.ok(phone.sql.includes("data->>'customerPhone'"));assert.ok(phone.params.includes('%0901234567%'));
+ assert.ok(!phone.sql.includes('0901234567'));
+});

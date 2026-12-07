@@ -16,7 +16,11 @@ export async function GET(req:NextRequest){
    q=q.startAfter(last);
   }
   const snap=await q.get();const page=snap.docs.slice(0,100);const last=page.at(-1);
-  return NextResponse.json({logs:page.map(d=>({id:d.id,...d.data()})),cursor:snap.size>100&&last?Buffer.from(last.id).toString('base64url'):null},
+  const entries=page.map(d=>({id:d.id,...d.data()}) as Record<string,unknown>);
+  const orderIds=[...new Set(entries.filter(d=>d.entityType==='order'&&typeof d.entityId==='string'&&/^[\w-]{10,128}$/.test(d.entityId)).map(d=>String(d.entityId)))];
+  const orders=await db().getAll(...orderIds.map(id=>db().collection('orders').doc(id)));
+  const targets=new Map(orders.filter(d=>d.exists).map(d=>[d.id,{customerName:String(d.data()?.customerName||''),customerPhone:String(d.data()?.customerPhone||'')}]))
+  return NextResponse.json({logs:entries.map(d=>({...d,...(d.entityType==='order'?targets.get(String(d.entityId)):undefined)})),cursor:snap.size>100&&last?Buffer.from(last.id).toString('base64url'):null},
    {headers:{'Cache-Control':'private,no-store'}});
  }catch(e){return handleError(e,'GET /api/audit');}
 }

@@ -1,3 +1,4 @@
+import {accessoryRate} from '@/lib/rental-pricing-v3';
 import {createHash} from 'node:crypto';
 import {NextRequest,NextResponse} from 'next/server';
 import {db} from '@/lib/firebase-admin';
@@ -60,7 +61,7 @@ export async function POST(req:NextRequest){
     const referenceShots=input.referenceShots&&typeof input.referenceShots==='object'&&!Array.isArray(input.referenceShots)?input.referenceShots as Record<string,unknown>:{};
     if(Object.entries(referenceShots).some(([angle,url])=>!inspectionAngles.includes(angle)||!validProductImageUrl(url,me.uid,process.env.CLOUDINARY_CLOUD_NAME||'')))throw new ApiError(400,'Ảnh mẫu theo góc không hợp lệ.');
     const ref=db().collection('items').doc();
-    return {ref,...(input.visualSignatures?{visualSignatures:input.visualSignatures}:{}),name,nameKey:normalizeProductName(name),nameSearchBigrams:productSearchBigrams(name),sku:'GU-'+ref.id.slice(0,12).toUpperCase(),size:DEFAULT_PRODUCT_SIZE,color,category,...(camera?{cameraModel,cameraSerial}:{}),inspectionAngles,referenceShots,dailyRate:camera?0:rentalKind(category)==='ACCESSORY'?20000:50000,bufferDays:0,requiresLaundry:launderingForCategory(category,input.requiresLaundry===true),replacementValue,imagePaths:input.imagePaths as string[],status:'AVAILABLE',createdAt:now,createdBy:me.uid};
+    return {ref,...(input.visualSignatures?{visualSignatures:input.visualSignatures}:{}),name,nameKey:normalizeProductName(name),nameSearchBigrams:productSearchBigrams(name),sku:'GU-'+ref.id.slice(0,12).toUpperCase(),size:DEFAULT_PRODUCT_SIZE,color,category,...(camera?{cameraModel,cameraSerial}:{}),inspectionAngles,referenceShots,dailyRate:camera?0:rentalKind(category)==='ACCESSORY'?accessoryRate(input.dailyRate):50000,bufferDays:0,requiresLaundry:launderingForCategory(category,input.requiresLaundry===true),replacementValue,imagePaths:input.imagePaths as string[],status:'AVAILABLE',createdAt:now,createdBy:me.uid};
    }catch(error){if(error instanceof ApiError)throw new ApiError(error.status,`Dòng ${i+1}: ${error.message}`);throw new ApiError(400,`Dòng ${i+1}: ${error instanceof Error?error.message:'Thông tin không hợp lệ.'}`);}
   });
   const serials=products.flatMap(p=>('cameraSerial' in p&&p.cameraSerial)?[p.cameraSerial]:[]);

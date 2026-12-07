@@ -15,7 +15,11 @@ test('Fix17: creates a durable idempotency marker in the same transaction as ren
  assert.match(s,/if\(requestRef\)tx\.create\(requestRef/);
  assert.match(s,/checkIntervalAvailability\(tx,slots\)/);
  assert.match(s,/createIntervalWrites\(tx,slots,snapshots,orderRef\.id\)/);
- assert.match(s,/orderRef\.id\.slice\(0,12\)/);
+ assert.match(s,/collection\('orderDailySequences'\)/);
+ assert.match(s,/const counter=await tx\.get\(counterRef\)/);
+ assert.match(s,/tx\.set\(counterRef,\{last:seq/);
+ assert.match(s,/seq>999/);
+ assert.match(s,/String\(seq\)\.padStart\(3,'0'\)/);
 });
 test('Fix17: payment retry uses a durable requestId and cannot increment twice',()=>{
  const s=src('src/app/api/v5/orders/[id]/route.ts');

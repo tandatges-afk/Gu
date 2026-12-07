@@ -43,7 +43,7 @@ export function registrationPeriod(now:Date){
  return {isOpen,weekStart,weekEnd:addShiftDays(weekStart,6),opensAt:sunday+'T12:00:00+07:00',closesAt:sunday+'T23:00:00+07:00'};
 }
 /** Admin can open registration early for the UPCOMING week, in exactly one 8-hour window. */
-export type EarlyRegistrationWindow={weekStart:string;opensAt:string;closesAt:string};
+export type EarlyRegistrationWindow={weekStart:string;opensAt:string;closesAt:string;manual?:'OPEN'|'CLOSED'};
 export function upcomingRegistrationWeek(now:Date){return addShiftDays(isoWeekMonday(vnDate(now)),7);}
 export function earlyWindow(now:Date,weekStart:string):EarlyRegistrationWindow{
  if(weekStart!==upcomingRegistrationWeek(now))throw Error('Chỉ được mở sớm cho tuần sau.');
@@ -51,9 +51,12 @@ export function earlyWindow(now:Date,weekStart:string):EarlyRegistrationWindow{
 }
 export function effectiveRegistrationPeriod(now:Date,override?:EarlyRegistrationWindow|null){
  const normal=registrationPeriod(now);
+ if(override?.manual&&override.weekStart===upcomingRegistrationWeek(now)){
+  return {...normal,isOpen:override.manual==='OPEN',weekStart:override.weekStart,weekEnd:addShiftDays(override.weekStart,6),opensAt:override.opensAt,closesAt:override.closesAt,early:false,manual:override.manual};
+ }
  if(override&&override.weekStart===upcomingRegistrationWeek(now)&&Date.parse(override.opensAt)<=now.getTime()&&now.getTime()<Date.parse(override.closesAt))
-  return {...normal,isOpen:true,weekStart:override.weekStart,weekEnd:addShiftDays(override.weekStart,6),opensAt:override.opensAt,closesAt:override.closesAt,early:true};
- return {...normal,early:false};
+  return {...normal,isOpen:true,weekStart:override.weekStart,weekEnd:addShiftDays(override.weekStart,6),opensAt:override.opensAt,closesAt:override.closesAt,early:true,manual:undefined};
+ return {...normal,early:false,manual:undefined};
 }
 export function uniqueSelections(ids:unknown,monday:string){
  if(!Array.isArray(ids)||ids.length>21||ids.some(v=>typeof v!=='string'))throw Error('Danh sách ca đăng ký không hợp lệ.');

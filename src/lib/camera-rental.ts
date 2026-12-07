@@ -25,7 +25,8 @@ export function cameraBasePrice(model:CameraModel,hours:CameraPackageHours):numb
  if(idx<0)throw new Error('Gói thuê máy ảnh không hợp lệ.');
  return CAMERA_PRICE[model][idx];
 }
-export type CameraLine={category?:string;cameraModel?:CameraModel;cameraPackageHours?:CameraPackageHours;cameraPackageBasePrice?:number;lineTotal?:number};
+import {CLOTHING_PRICE_V3,v3BookedRent,type ClothingPricingSnapshot} from './rental-pricing-v3.ts';
+export type CameraLine=ClothingPricingSnapshot & {category?:string;cameraModel?:CameraModel;cameraPackageHours?:CameraPackageHours;cameraPackageBasePrice?:number;lineTotal?:number};
 /** Explicit tier chosen by staff. The scheduled return may be earlier, but never beyond the paid tier. */
 export function chosenCameraPackageSnapshot(model:CameraModel,scheduledStart:string,scheduledEnd:string,chosen:unknown){
  if(typeof chosen!=='number'||!CAMERA_TIERS.includes(chosen as CameraPackageHours))throw new Error('Phải chọn gói máy ảnh 3h, 6h, 24h hoặc 48h.');
@@ -88,6 +89,7 @@ export function rentalCharge(item:CameraLine,startISO:string,endISO:string):numb
   if(!isCameraModel(item.cameraModel))throw new Error('Máy ảnh chưa xác định mẫu để tính giá, hãy liên hệ Admin.');
   return cameraQuoteForLine(item,startISO,endISO).amount;
  }
+ if(item.clothingPriceVersion===CLOTHING_PRICE_V3)return v3BookedRent(item,startISO,endISO);
  return rentalChargeClothing(item.category||'',startISO,endISO);
 }
 import {billableBlocks,rentalKind,rentForBlocks} from './hourly-pricing.ts';

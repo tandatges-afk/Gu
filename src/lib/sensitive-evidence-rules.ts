@@ -7,6 +7,8 @@ export const SENSITIVE_RETENTION_MS=5*24*60*60*1000;
 export function cleanupAllowed(order:Record<string,unknown>,now=Date.now()):boolean {
  const finished=order.status==='RETURNED'||order.status==='CANCELLED'||order.status==='VOIDED';
  if(!finished)return false;
+ if(Array.isArray(order.rentalIssues)&&order.rentalIssues.some(x=>x?.state==='PENDING'))return false;
+ if(order.status==='RETURNED'&&order.clothingPriceVersion==='GU_CLOTHING_V3'&&Number(order.paid||0)<Number(order.total||0)+Number(order.compensationTotal||0)+Number(order.otherFeeTotal||0)+Number(order.lateFeeTotal||0))return false;
  if(order.status==='RETURNED'&&(order.handoverDepositProofId||order.hadHandoverDeposit)&&!order.collateralReturnedAt)return false;
  const endedAt=order.status==='RETURNED'?order.returnedAt:order.updatedAt;
  if(typeof endedAt!=='string')return false; // Fail closed on legacy records without a verified completion timestamp.

@@ -32,7 +32,8 @@ export async function GET(req:NextRequest){
   const requestedCategory=kind==='items'?String(u.searchParams.get('category')||'ALL'):'ALL';
   if(!['ALL','AVAILABLE','RENTED','LAUNDRY','MAINTENANCE','MISSING'].includes(requestedStatus)||requestedCategory.length>50)throw new ApiError(400,'Bộ lọc kho không hợp lệ.');
   const inventoryMatches=(entry:Record<string,unknown>)=>!entry.archivedAt&&(requestedStatus==='ALL'||entry.status===requestedStatus)&&(requestedCategory==='ALL'||entry.category===requestedCategory)&&(requestedRentalGroup==='ALL'||productGroup(String(entry.category||''))===requestedRentalGroup);
-  if(term&&(kind==='items'||kind==='customers')){
+  if(term&&(kind==='items'||kind==='customers'||kind==='orders')){
+   if(kind==='orders'&&me.role!=='admin'&&mode==='history')throw new ApiError(403,'Chỉ Admin được truy xuất lịch sử hoàn tất.');
    // PostgreSQL substring search: names without accents, names containing
    // numbers, partial telephone numbers and partial GU product codes.
    // Unlike a search-gram index, it works on existing records immediately.
@@ -44,7 +45,7 @@ export async function GET(req:NextRequest){
      afterId=decoded[2];
     }catch{throw new ApiError(400,'Trang tìm kiếm không hợp lệ. Hãy tìm lại.');}
    }
-   const {sql,params}=buildSubstringCatalogQuery({kind,term,take,afterId,mode,status:requestedStatus,category:requestedCategory,rentalGroup:requestedRentalGroup});
+   const {sql,params}=buildSubstringCatalogQuery({kind,term,take,afterId,mode,status:requestedStatus,category:requestedCategory,rentalGroup:requestedRentalGroup,activeOrdersOnly:me.role!=='admin'});
    const response=await pgPool().query<{id:string;data:Record<string,unknown>}>(sql,params);
    const docs=response.rows.slice(0,take);
    const hasMore=response.rows.length>take;

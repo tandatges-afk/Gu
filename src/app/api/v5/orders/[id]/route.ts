@@ -8,6 +8,8 @@ import {orderGroup,itemsBelongToGroup} from '@/lib/order-group';
 import {cameraLateAlert} from '@/lib/camera-live-status';
 import {collateralForLines,collateralReturnQuote,CLOTHING_SETTLEMENT_VERSION} from '@/lib/clothing-collateral';
 import {CAMERA_SETTLEMENT_VERSION,cameraCollateralForLines,cameraCollateralQuote} from '@/lib/camera-collateral';
+import {hasPendingIssues,resolveRentalIssue,totalIssueFees,type RentalIssue} from '@/lib/rental-issues';
+import {CLOTHING_PRICE_V3,clothingPriceSnapshot} from '@/lib/rental-pricing-v3';
 import {approvedLineQuote} from '@/lib/v5-review-pricing';
 import {returnReconciliation} from '@/lib/settlement-ledger';
 import {completeProof,type PhotoProof,type Capture} from '@/lib/inspection-proof';
@@ -34,6 +36,7 @@ function readProof(raw:unknown,order:RentalOrder,uid:string,name:string,phase:'H
   if(!targetIds.includes(id))throw new ApiError(400,'Sản phẩm không thuộc đợt chụp.');
   const slots=templates[id];if(!slots)throw new ApiError(400,'Chưa có cấu hình góc chụp.');
   const condition=p.condition==='MISSING'?'MISSING':p.condition==='ISSUE'?'ISSUE':'OK';
+  const normalWithoutPhotos=phase==='HANDOVER'&&orderGroup(order)==='CLOTHING'&&p.condition==='OK'&&p.confirmedNormal===true;
   if(phase==='HANDOVER'&&condition==='MISSING')throw new ApiError(400,'Không ghi nhận thất lạc khi bàn giao.');
   const missing=phase==='RETURN'&&condition==='MISSING';
   const issuePhotoRaw=condition==='OK'?null:p.issuePhotoUrl;
@@ -54,15 +57,15 @@ function readProof(raw:unknown,order:RentalOrder,uid:string,name:string,phase:'H
   const shots=Object.fromEntries(slots.map(angle=>{
    const url=(p.shots as Record<string,unknown>|undefined)?.[angle];
    // URL belongs to the authenticated uploader and this order. Public URLs alone cannot be trusted.
-   if(missing&&!url)return null;
+   if((missing||normalWithoutPhotos)&&!url)return null;
    const uploaded=parseInspectionPhotoUrl(url,process.env.APP_URL);
    if(!uploaded||uploaded.uid!==uid)throw new ApiError(400,`Ảnh ${angle} không khớp tài khoản đang bàn giao. Hãy chụp lại góc ${angle} bằng tài khoản hiện tại.`);
    return [angle,{url:uploaded.url,at:now,by:uid,byName:name} satisfies Capture];
   }).filter((entry):entry is [string,Capture]=>entry!==null));
-  return {itemId:id,shots,condition,note:typeof p.note==='string'?p.note.slice(0,500):'',...(issuePhotoUpload?{issuePhoto:{url:issuePhotoUpload.url,at:now,by:uid,byName:name}}:{}),
+  return {itemId:id,shots,condition,...(normalWithoutPhotos?{confirmedNormal:true}:{}),note:typeof p.note==='string'?p.note.slice(0,500):'',...(issuePhotoUpload?{issuePhoto:{url:issuePhotoUpload.url,at:now,by:uid,byName:name}}:{}),
    ...(additionalIssueUploads.length?{issuePhotos:additionalIssueUploads.map(upload=>({url:upload!.url,at:now,by:uid,byName:name}))}:{})};
  });
- if(result.length!==targetIds.length||new Set(result.map(p=>p.itemId)).size!==result.length||result.some(p=>p.condition!=='MISSING'&&!templates[p.itemId]?.every(a=>!!p.shots[a]?.url)))throw new ApiError(400,'Thiếu ảnh của sản phẩm hoặc góc chụp.');
+ if(result.length!==targetIds.length||new Set(result.map(p=>p.itemId)).size!==result.length||result.some(p=>p.condition!=='MISSING'&&!(phase==='HANDOVER'&&orderGroup(order)==='CLOTHING'&&p.condition==='OK'&&p.confirmedNormal)&&!templates[p.itemId]?.every(a=>!!p.shots[a]?.url)))throw new ApiError(400,'Thiếu ảnh của sản phẩm hoặc góc chụp.');
  return result;
 }
 async function verifyProofUploads(tx:Transaction,proofs:PhotoProof[],phase:'handover'|'return',uid:string,orderId:string){
@@ -88,8 +91,9 @@ export async function PATCH(req:NextRequest,ctx:{params:Promise<{id:string}>}){
  try{
   const me=await staffUser(req);const {id}=await ctx.params;if(!simpleId(id))throw new ApiError(400,'Mã đơn không hợp lệ.');
   const b=await jsonBody(req);const action=String(b.action||'');
-  if(!['HANDOVER','RECEIVE','APPROVE_RETURN','VOID','PAY','CANCEL','EXTEND','ADD_ITEMS','HANDOVER_EXTRA','AUTO_RESOLVE_CAMERA_LATE','REVIEW_PHOTOS','REFUND_RETURN','REFUND_RESERVATION','APPLY_SURCHARGE','RETURN_COLLATERAL','FINALIZE_LEGACY_RETURN'].includes(action))throw new ApiError(400,'Thao tác không hợp lệ.');
+  if(!['HANDOVER','RECEIVE','APPROVE_RETURN','VOID','PAY','CANCEL','EXTEND','ADD_ITEMS','HANDOVER_EXTRA','AUTO_RESOLVE_CAMERA_LATE','REVIEW_PHOTOS','REFUND_RETURN','REFUND_RESERVATION','APPLY_SURCHARGE','RETURN_COLLATERAL','RESOLVE_ISSUE','FINALIZE_LEGACY_RETURN'].includes(action))throw new ApiError(400,'Thao tác không hợp lệ.');
   if(['VOID','CANCEL','APPROVE_RETURN','AUTO_RESOLVE_CAMERA_LATE','REVIEW_PHOTOS','REFUND_RETURN','REFUND_RESERVATION'].includes(action))requireAdmin(me);
+  if(action==='RESOLVE_ISSUE')requireAdmin(me);
   if(['PAY','EXTEND','ADD_ITEMS'].includes(action))requirePcStaff(me);
   const ref=db().collection('orders').doc(id);const job=db().collection('mobileJobs').doc(id);
   // Fix17/20: durable replay guard for every action when client supplies a UUID.
@@ -110,7 +114,8 @@ export async function PATCH(req:NextRequest,ctx:{params:Promise<{id:string}>}){
      return; // previous transaction already committed the order and its cash ledger
     }
    }
-   if((['CANCELLED','VOIDED'].includes(order.status)&&!(order.status==='CANCELLED'&&order.cancelReason==='NO_SHOW'&&action==='VOID'&&me.role==='admin'&&order.paid===0))||(order.status==='RETURNED'&&!['PAY','VOID','AUTO_RESOLVE_CAMERA_LATE','REVIEW_PHOTOS','REFUND_RETURN','REFUND_RESERVATION','APPLY_SURCHARGE','RETURN_COLLATERAL','FINALIZE_LEGACY_RETURN'].includes(action)))throw new ApiError(409,'Đơn đã đóng.');
+   if((['CANCELLED','VOIDED'].includes(order.status)&&!(order.status==='CANCELLED'&&order.cancelReason==='NO_SHOW'&&action==='VOID'&&me.role==='admin'&&order.paid===0))||(order.status==='RETURNED'&&!['PAY','VOID','AUTO_RESOLVE_CAMERA_LATE','REVIEW_PHOTOS','REFUND_RETURN','REFUND_RESERVATION','APPLY_SURCHARGE','RETURN_COLLATERAL','RESOLVE_ISSUE','FINALIZE_LEGACY_RETURN'].includes(action)))throw new ApiError(409,'Đơn đã đóng.');
+   if(hasPendingIssues(order)&&['PAY','VOID','REFUND_RETURN','APPLY_SURCHARGE','REVIEW_PHOTOS'].includes(action))throw new ApiError(409,'Còn đồ đang xử lý. Chốt chi phí trước khi quyết toán.');
    const itemRefs=order.lines.map(l=>db().collection('items').doc(l.itemId));
    if(action==='HANDOVER'){
     if(order.status!=='RESERVED')throw new ApiError(409,'Đơn đã được giao hoặc đóng.');
@@ -139,6 +144,9 @@ export async function PATCH(req:NextRequest,ctx:{params:Promise<{id:string}>}){
     const cashCollateral=(clothingPolicy||cameraPolicy)&&depositKind==='CASH'?collateralRequired:0;
     if((clothingPolicy||cameraPolicy)&&Number(b.collateralAmount)!==cashCollateral)throw new ApiError(409,`Cọc bảo đảm theo quy định là ${cashCollateral.toLocaleString('vi-VN')}đ, hoặc CCCD.`);
     if(snaps.some(s=>!s.exists||s.data()?.status!=='AVAILABLE'))throw new ApiError(409,'Có món đang cho thuê hoặc chưa giặt.');
+    const rentDueAtHandover=order.clothingPriceVersion===CLOTHING_PRICE_V3?Math.max(0,order.total-order.paid):0;
+    const rentEvidence=rentDueAtHandover>0?await readVerifiedEvidence(tx,String(b.rentProofId||''),me.uid,'reservation',String(b.rentDraftId||'')):null;
+    if(rentDueAtHandover>0&&(b.confirmRentPaid!==true||b.rentAmount!==rentDueAtHandover))throw new ApiError(409,'Xác nhận đã thu đủ tiền thuê riêng với tiền cọc.');
     // The agreed package price remains unchanged until RECEIVE calculates actual overtime.
     const actualLines=order.lines.map(l=>({...l,startAt:billingStart,startDate:vnDayKey(billingStart)}));
     const actualTotal=order.total;
@@ -148,7 +156,12 @@ export async function PATCH(req:NextRequest,ctx:{params:Promise<{id:string}>}){
       tx.create(ref.collection('cashMovements').doc(),{orderId:id,kind:'COLLATERAL_IN',amount:cashCollateral,actorUid:me.uid,actorName:me.name,createdAt:now,description:'Nhận tiền bảo đảm vật lý; chưa ghi nhận là tiền thuê'});
       tx.set(db().collection('cashDaily').doc(vnDayKey(now)),{amount:FieldValue.increment(cashCollateral),collateralReceived:FieldValue.increment(cashCollateral),updatedAt:now},{merge:true});
     }
-    tx.update(ref,{status:'PICKED_UP',scheduledPickupAt:order.scheduledPickupAt||order.pickupAt,pickupAt:now,pickupDate:vnDayKey(now),returnAt:actualReturnAt,returnDate:vnDayKey(actualReturnAt),lines:actualLines,total:actualTotal,rentalDays:billableBlocks(billingStart,actualReturnAt),...(depositEvidence?{handoverDepositProofId:depositProofId,handoverDepositKind:depositKind,hadHandoverDeposit:true}:{}),...((clothingPolicy||cameraPolicy)?{collateralRequiredAmount:collateralRequired,handoverCashCollateralAmount:cashCollateral}:{}),handoverProof:{status:'SUBMITTED',by:me.uid,byName:me.name,at:now,items:proofs},updatedAt:now,history:[...order.history,{action:'HANDOVER_PHOTOS',by:me.uid,at:now,detail:`${me.name} bàn giao ${proofs.length} sản phẩm; thực nhận: ${now}; hạn trả theo gói: ${actualReturnAt}; giờ hẹn gốc: ${order.scheduledPickupAt||order.pickupAt}`} ]});
+    if(rentEvidence){
+      tx.update(rentEvidence.ref,{consumedOrderId:id,consumedAt:now});
+      tx.create(ref.collection('cashMovements').doc(String(b.rentProofId)),{orderId:id,kind:'PAYMENT',amount:rentDueAtHandover,method:'PHOTO_PROOF',paymentProofId:String(b.rentProofId),actorUid:me.uid,actorName:me.name,createdAt:now,description:'Thu tiền thuê lúc bàn giao, riêng với tiền cọc'});
+      tx.set(db().collection('cashDaily').doc(vnDayKey(now)),{amount:FieldValue.increment(rentDueAtHandover),payments:FieldValue.increment(1),updatedAt:now},{merge:true});
+    }
+    tx.update(ref,{...(rentEvidence?{paid:order.paid+rentDueAtHandover}:{}),status:'PICKED_UP',scheduledPickupAt:order.scheduledPickupAt||order.pickupAt,pickupAt:now,pickupDate:vnDayKey(now),returnAt:actualReturnAt,returnDate:vnDayKey(actualReturnAt),lines:actualLines,total:actualTotal,rentalDays:billableBlocks(billingStart,actualReturnAt),...(depositEvidence?{handoverDepositProofId:depositProofId,handoverDepositKind:depositKind,hadHandoverDeposit:true}:{}),...((clothingPolicy||cameraPolicy)?{collateralRequiredAmount:collateralRequired,handoverCashCollateralAmount:cashCollateral}:{}),handoverProof:{status:'SUBMITTED',by:me.uid,byName:me.name,at:now,items:proofs},updatedAt:now,history:[...order.history,{action:'HANDOVER_PHOTOS',by:me.uid,at:now,detail:`${me.name} bàn giao ${proofs.length} sản phẩm; thực nhận: ${now}; hạn trả theo gói: ${actualReturnAt}; giờ hẹn gốc: ${order.scheduledPickupAt||order.pickupAt}`} ]});
     itemRefs.forEach(r=>tx.update(r,{status:'RENTED',currentOrderId:id,expectedReturnDate:vnDayKey(actualReturnAt)}));
     tx.set(job,{stage:'OUT',code:order.code,orderId:id,customerName:order.customerName,returnAt:actualReturnAt,updatedAt:now},{merge:true});
     
@@ -171,16 +184,24 @@ export async function PATCH(req:NextRequest,ctx:{params:Promise<{id:string}>}){
       if(Number(b.collateralAmount)!==extraSecurity)throw new ApiError(409,'Tiền cọc cho món giao bổ sung không khớp quy định 300.000đ/trang phục hoặc 200.000đ/phụ kiện.');
       extraDepositEvidence=await readVerifiedEvidence(tx,String(b.depositProofId||''),me.uid,'deposit',String(b.depositDraftId||''));
     }
+    const extraRentDue=order.clothingPriceVersion===CLOTHING_PRICE_V3?Math.max(0,order.total-order.paid):0;
+    const extraRentEvidence=extraRentDue>0?await readVerifiedEvidence(tx,String(b.rentProofId||''),me.uid,'reservation',String(b.rentDraftId||'')):null;
+    if(extraRentDue>0&&(b.confirmRentPaid!==true||b.rentAmount!==extraRentDue))throw new ApiError(409,'Xác nhận đã thu tiền thuê bổ sung riêng với tiền cọc.');
+    if(extraRentEvidence){
+      tx.update(extraRentEvidence.ref,{consumedOrderId:id,consumedAt:now});
+      tx.create(ref.collection('cashMovements').doc(String(b.rentProofId)),{orderId:id,kind:'PAYMENT',amount:extraRentDue,method:'PHOTO_PROOF',paymentProofId:String(b.rentProofId),actorUid:me.uid,actorName:me.name,createdAt:now,description:'Thu tiền thuê bổ sung lúc giao'});
+      tx.set(db().collection('cashDaily').doc(vnDayKey(now)),{amount:FieldValue.increment(extraRentDue),payments:FieldValue.increment(1),updatedAt:now},{merge:true});
+    }
     if(extraDepositEvidence){
       tx.update(extraDepositEvidence.ref,{consumedOrderId:id,consumedAt:now});
       tx.create(ref.collection('cashMovements').doc(),{orderId:id,kind:'COLLATERAL_IN',amount:extraSecurity,actorUid:me.uid,actorName:me.name,createdAt:now,description:'Cọc cho món nhận thêm, chưa hạch toán tiền thuê'});
       tx.set(db().collection('cashDaily').doc(vnDayKey(now)),{amount:FieldValue.increment(extraSecurity),collateralReceived:FieldValue.increment(extraSecurity),updatedAt:now},{merge:true});
     }
-    const updates=order.lines.map(l=>pending.includes(l.itemId)?{...l,startAt:now}:l);
+    const updates=order.lines.map(l=>pending.includes(l.itemId)&&order.clothingPriceVersion!==CLOTHING_PRICE_V3?{...l,startAt:now}:l);
     // Additional items were already priced and agreed when ADD_ITEMS ran.
     // Do not overwrite that contract using a hypothetical future return.
     const nextTotal=order.total;
-    tx.update(ref,{lines:updates,total:nextTotal,...(clothingPolicy||cameraPolicy?{collateralRequiredAmount:clothingPolicy?collateralForLines(updates):cameraCollateralForLines(updates),handoverCashCollateralAmount:(order.handoverCashCollateralAmount||0)+extraSecurity}:{}),pendingExtraItemIds:[],handoverProof:{...order.handoverProof,status:'SUBMITTED',items:[...(order.handoverProof?.items||[]),...proofs]},updatedAt:now,history:[...order.history,{action:'HANDOVER_EXTRA',at:now,by:me.uid,detail:`${me.name} giao bổ sung ${pending.length} món, đã chụp ảnh`} ]});
+    tx.update(ref,{...(extraRentEvidence?{paid:order.paid+extraRentDue}:{}),lines:updates,total:nextTotal,...(clothingPolicy||cameraPolicy?{collateralRequiredAmount:clothingPolicy?collateralForLines(updates):cameraCollateralForLines(updates),handoverCashCollateralAmount:(order.handoverCashCollateralAmount||0)+extraSecurity}:{}),pendingExtraItemIds:[],handoverProof:{...order.handoverProof,status:'SUBMITTED',items:[...(order.handoverProof?.items||[]),...proofs]},updatedAt:now,history:[...order.history,{action:'HANDOVER_EXTRA',at:now,by:me.uid,detail:`${me.name} giao bổ sung ${pending.length} món, đã chụp ảnh`} ]});
     pendingRefs.forEach(r=>tx.update(r,{status:'RENTED',currentOrderId:id,expectedReturnDate:order.returnDate}));
     tx.set(job,{stage:'OUT',updatedAt:now},{merge:true});
     
@@ -188,7 +209,7 @@ export async function PATCH(req:NextRequest,ctx:{params:Promise<{id:string}>}){
     // Warehouse release and financial calculation belong to the staff return action.
     // Admin reviews photos asynchronously: no blocking REVIEW state on stock.
     if(order.status!=='PICKED_UP'||order.pendingExtraItemIds?.length||order.returnStage==='AWAITING_ADMIN')throw new ApiError(409,'Đơn không ở trạng thái nhận trả được.');
-    if(!order.handoverProof?.items?.length)throw new ApiError(409,'Chưa có ảnh bàn giao.');
+    if(!order.handoverProof?.items?.length)throw new ApiError(409,'Chưa có xác nhận bàn giao.');
     const proofs=readProof(b.items,order,me.uid,me.name,'RETURN',now);
     await verifyProofUploads(tx,proofs,'return',me.uid,id);
     const snaps=await Promise.all(itemRefs.map(r=>tx.get(r)));
@@ -196,19 +217,21 @@ export async function PATCH(req:NextRequest,ctx:{params:Promise<{id:string}>}){
     const endTime=now;
     const fallbackStart=order.scheduledPickupAt||order.pickupAt||order.handoverProof?.at;
     if(!fallbackStart||!Number.isFinite(Date.parse(fallbackStart)))throw new ApiError(409,'Đơn thiếu giờ nhận hàng hợp lệ, cần đối soát trước khi nhận trả.');
-    const quote=order.lines.map(l=>approvedLineQuote(l,l.startAt||fallbackStart,endTime));
+    const quote=order.lines.map(l=>approvedLineQuote(l,l.startAt||fallbackStart,endTime,order.returnAt));
     const pendingCameraIds=order.lines.flatMap((l,i)=>quote[i].pendingCameraLatePricing?[l.itemId]:[]);
     const quoted=quote.reduce((sum,v)=>sum+v.amount,0);
     const wasExtended=orderGroup(order)==='CLOTHING'&&order.history.some(h=>h.action==='EXTEND');
     const rent=finalRent({bookedRent:order.total,quotedRent:quoted,prepaid:order.bookingKind==='RESERVE'||wasExtended,scheduledReturn:order.returnAt||now,actualReturn:endTime});
-    const compensation=proofs.reduce((sum,p)=>sum+(p.condition==='MISSING'?Number(order.lines.find(l=>l.itemId===p.itemId)?.replacementValue||0):0),0);
-    if(proofs.some(p=>p.condition==='MISSING'&&!order.lines.find(l=>l.itemId===p.itemId)?.replacementValue))throw new ApiError(409,'Món thiếu chưa được định giá đền bù.');
+    const issueV3=order.clothingPriceVersion===CLOTHING_PRICE_V3;
+    const rentalIssues:RentalIssue[]=issueV3?proofs.filter(p=>p.condition==='ISSUE'||p.condition==='MISSING').map(p=>({itemId:p.itemId,condition:p.condition as 'ISSUE'|'MISSING',state:'PENDING',note:p.note||''})):[];
+    const compensation=issueV3?0:proofs.reduce((sum,p)=>sum+(p.condition==='MISSING'?Number(order.lines.find(l=>l.itemId===p.itemId)?.replacementValue||0):0),0);
+    if(!issueV3&&proofs.some(p=>p.condition==='MISSING'&&!order.lines.find(l=>l.itemId===p.itemId)?.replacementValue))throw new ApiError(409,'Món thiếu chưa được định giá đền bù.');
     const nextDue=rent+compensation+(order.otherFeeTotal||0);
     const refundPending=Math.max(0,(order.paid||0)-nextDue);
     const release=await removeOrderIntervals(tx,order);
     const actualBlocks=orderGroup(order)==='CAMERA'
       ?billableBlocks(order.lines[0]?.startAt||fallbackStart,endTime)
-      :actualReturnBlocks(order.lines[0]?.startAt||fallbackStart,endTime);
+      :issueV3?Math.max(1,Math.ceil((Date.parse(endTime)-Date.parse(order.lines[0]?.startAt||fallbackStart))/86_400_000)):actualReturnBlocks(order.lines[0]?.startAt||fallbackStart,endTime);
     const returnProof={status:'SUBMITTED' as const,by:me.uid,byName:me.name,at:endTime,items:proofs};
     const revised={...order,status:'RETURNED' as const,returnStage:'APPROVED' as const,returnProof,total:rent,compensationTotal:compensation,lateFeeTotal:0,rentalDays:actualBlocks,returnedAt:now,refundPending,photoReviewStatus:'PENDING' as const,cameraLatePendingItemIds:pendingCameraIds,cameraLateFeePending:pendingCameraIds.length>0,cameraOvertimeFeeTotal:quote.reduce((sum,v)=>sum+v.cameraLateFee,0),updatedAt:now};
     // Register each completed handover+return pair immediately upon physical return.
@@ -224,10 +247,29 @@ export async function PATCH(req:NextRequest,ctx:{params:Promise<{id:string}>}){
       for(const old of result.expired)tx.set(db().collection('inspectionCleanup').doc(itemId+'_'+old.orderId),{itemId,orderId:old.orderId,triggerOrderId:id,createdAt:now},{merge:true});
     });
     
-    tx.update(ref,{status:'RETURNED',returnStage:'APPROVED',returnProof,total:rent,compensationTotal:compensation,lateFeeTotal:0,rentalDays:actualBlocks,returnedAt:now,refundPending,photoReviewStatus:'PENDING',cameraLatePendingItemIds:pendingCameraIds,cameraLateFeePending:pendingCameraIds.length>0,cameraOvertimeFeeTotal:revised.cameraOvertimeFeeTotal,updatedAt:now,history:[...order.history,{action:'STAFF_RETURN_COMPLETE',at:now,by:me.uid,detail:'Đã nhận và hoàn kho độc lập với Admin; ảnh lưu chờ kiểm tra hậu kiểm'}]});
-    itemRefs.forEach((r,i)=>{const p=proofs.find(v=>v.itemId===order.lines[i].itemId);const item=snaps[i].data() as InventoryItem;const state=p?.condition==='MISSING'?'MISSING':p?.condition==='ISSUE'?'MAINTENANCE':(isCameraCategory(item.category)||item.requiresLaundry===false)?'AVAILABLE':'LAUNDRY';tx.update(r,{status:state,currentOrderId:null,expectedReturnDate:null,...(state==='LAUNDRY'?{laundryStartedAt:now,laundryCompletedAt:null}:{})});});
+    tx.update(ref,{...(issueV3?{rentalIssues}:{}),status:'RETURNED',returnStage:'APPROVED',returnProof,total:rent,compensationTotal:compensation,lateFeeTotal:0,rentalDays:actualBlocks,returnedAt:now,refundPending,photoReviewStatus:'PENDING',cameraLatePendingItemIds:pendingCameraIds,cameraLateFeePending:pendingCameraIds.length>0,cameraOvertimeFeeTotal:revised.cameraOvertimeFeeTotal,updatedAt:now,history:[...order.history,{action:'STAFF_RETURN_COMPLETE',at:now,by:me.uid,detail:'Đã nhận và hoàn kho độc lập với Admin; ảnh lưu chờ kiểm tra hậu kiểm'}]});
+    itemRefs.forEach((r,i)=>{const p=proofs.find(v=>v.itemId===order.lines[i].itemId);const item=snaps[i].data() as InventoryItem;const state=p?.condition==='MISSING'?'MISSING':p?.condition==='ISSUE'?'MAINTENANCE':(isCameraCategory(item.category)||item.requiresLaundry===false)?'AVAILABLE':'LAUNDRY';tx.update(r,{...(issueV3&&p?.condition!=='OK'?{issueOrderId:id}:{}),status:state,currentOrderId:null,expectedReturnDate:null,...(state==='LAUNDRY'?{laundryStartedAt:now,laundryCompletedAt:null}:{})});});
+    for(const issue of rentalIssues){const line=order.lines.find(l=>l.itemId===issue.itemId)!;tx.create(db().collection('rentalIssues').doc(id+'_'+issue.itemId),{...issue,orderId:id,code:order.code,customerName:order.customerName,customerPhone:order.customerPhone,itemName:line.name,hangerCode:line.hangerCode||'',replacementValue:line.replacementValue,createdAt:now});}
     release?.();tx.set(job,{stage:'REVIEW',orderId:id,code:order.code,customerName:order.customerName,updatedAt:now},{merge:true});
+   }else if(action==='RESOLVE_ISSUE'){
+    if(order.status!=='RETURNED'||order.clothingPriceVersion!==CLOTHING_PRICE_V3||!hasPendingIssues(order)||(order.collateralReturnedAt&&order.handoverDepositKind==='CASH'))throw new ApiError(409,'Đơn không còn hồ sơ xử lý hợp lệ.');
+    const itemId=String(b.itemId||'');const issue=order.rentalIssues?.find(x=>x.itemId===itemId&&x.state==='PENDING');
+    if(!issue)throw new ApiError(409,'Hồ sơ đã xử lý hoặc không thuộc đơn.');
+    const itemRef=db().collection('items').doc(itemId),issueRef=db().collection('rentalIssues').doc(id+'_'+itemId);
+    const [itemSnap,issueSnap]=await Promise.all([tx.get(itemRef),tx.get(issueRef)]);
+    if(!itemSnap.exists||itemSnap.data()?.issueOrderId!==id||!issueSnap.exists||issueSnap.data()?.state!=='PENDING')throw new ApiError(409,'Hồ sơ kho không khớp, cần đối soát.');
+    const disposition=String(b.disposition||'');
+    if(!['AVAILABLE','LAUNDRY','MAINTENANCE','MISSING'].includes(disposition))throw new ApiError(400,'Chọn tình trạng kho sau xử lý.');
+    if(disposition==='LAUNDRY'&&itemSnap.data()?.requiresLaundry===false)throw new ApiError(400,'Sản phẩm không có quy trình giặt.');
+    const reason=String(b.reason||'').trim();
+    const issues=resolveRentalIssue(order.rentalIssues||[],itemId,b.fee,reason,me.uid,now);
+    const resolved=issues.find(x=>x.itemId===itemId)!;
+    const compensation=totalIssueFees(issues);
+    tx.update(issueRef,{...resolved,disposition});
+    tx.update(itemRef,{issueOrderId:null,status:disposition,...(disposition==='LAUNDRY'?{laundryStartedAt:now,laundryCompletedAt:null}:{})});
+    tx.update(ref,{rentalIssues:issues,compensationTotal:compensation,refundPending:Math.max(0,order.paid-order.total-compensation-(order.otherFeeTotal||0)),updatedAt:now,history:[...order.history,{action:'RESOLVE_ISSUE',by:me.uid,at:now,amount:resolved.fee,detail:reason}]});
    }else if(action==='REVIEW_PHOTOS'){
+    if(order.clothingPriceVersion===CLOTHING_PRICE_V3&&order.paid<order.total+(order.compensationTotal||0)+(order.otherFeeTotal||0)+(order.lateFeeTotal||0))throw new ApiError(409,'Chưa quyết toán đủ tiền thuê và chi phí.');
     if(order.status!=='RETURNED'||order.photoReviewStatus!=='PENDING'||!order.returnProof)throw new ApiError(409,'Không có ảnh trả hàng chờ kiểm tra.');
     if((order.settlementPolicyVersion===CLOTHING_SETTLEMENT_VERSION||order.settlementPolicyVersion===CAMERA_SETTLEMENT_VERSION)&&!order.collateralReturnedAt)throw new ApiError(409,'Phải hoàn cọc/CCCD và xác nhận xong mới được duyệt hậu kiểm.');
     const selection=b.assessments;
@@ -245,6 +287,10 @@ export async function PATCH(req:NextRequest,ctx:{params:Promise<{id:string}>}){
     if(order.status!=='RETURNED'||!(order.handoverDepositProofId||order.hadHandoverDeposit))throw new ApiError(409,'Đơn chưa trả hoặc không có vật cọc cần hoàn lại.');
     if(order.collateralReturnedAt)throw new ApiError(409,'Vật cọc đã được xác nhận hoàn lại.');
     if(b.confirmReturned!==true)throw new ApiError(400,'Chưa xác nhận đã trao trả vật cọc.');
+    if(order.clothingPriceVersion===CLOTHING_PRICE_V3&&order.handoverDepositKind==='CCCD'){
+      tx.update(ref,{collateralReturnedAt:now,collateralReturnedBy:me.uid,updatedAt:now,history:[...order.history,{action:'COLLATERAL_RETURNED',by:me.uid,at:now,detail:'Đã trả giấy tờ; khoản tiền phát sinh vẫn theo dõi riêng.'}]});
+    }else{
+    if(hasPendingIssues(order))throw new ApiError(409,'Còn đồ đang xử lý, chưa chốt hoàn tiền cọc.');
     const currentCameraPolicy=orderGroup(order)==='CAMERA'&&order.settlementPolicyVersion===CAMERA_SETTLEMENT_VERSION;
     if(orderGroup(order)==='CAMERA'&&!currentCameraPolicy&&Math.max(0,order.total+(order.otherFeeTotal||0)+(order.compensationTotal||0)+(order.lateFeeTotal||0)-order.paid)>0)throw new ApiError(409,'Đơn máy ảnh cũ: cần thu đủ tiền thuê trước khi đối soát cọc thủ công.');
     if((order.settlementPolicyVersion===CLOTHING_SETTLEMENT_VERSION&&orderGroup(order)==='CLOTHING')||currentCameraPolicy){
@@ -265,6 +311,7 @@ export async function PATCH(req:NextRequest,ctx:{params:Promise<{id:string}>}){
       tx.update(ref,{paid:revised.paid,collateralAppliedAmount:quote.applied,collateralRefundedAmount:quote.refund,collateralReturnedAt:now,collateralReturnedBy:me.uid,updatedAt:now,history:[...order.history,{action:'COLLATERAL_SETTLED',by:me.uid,at:now,amount:quote.refund,detail:kind==='CCCD'?'Đã thu đủ tiền thuê, đã trả CCCD':`Đã khấu trừ ${quote.applied}đ tiền thuê/phí, hoàn cọc ${quote.refund}đ`}]});
     }else{
       tx.update(ref,{collateralReturnedAt:now,collateralReturnedBy:me.uid,updatedAt:now,history:[...order.history,{action:'COLLATERAL_RETURNED',by:me.uid,at:now,detail:`Đã hoàn lại trực tiếp vật cọc loại ${order.handoverDepositKind||'OTHER'}, không chụp lại`}]});
+    }
     }
    }else if(action==='REFUND_RESERVATION'){
     if(order.bookingKind==='RESERVE')throw new ApiError(409,'Tiền giữ lịch đã thu không hoàn khi khách bỏ lịch. Admin dùng Hủy lịch (giữ tiền đã thu).');
@@ -300,7 +347,7 @@ export async function PATCH(req:NextRequest,ctx:{params:Promise<{id:string}>}){
     if(snaps.some(s=>!s.exists||s.data()?.status!=='RENTED'||s.data()?.currentOrderId!==id))throw new ApiError(409,'Có sản phẩm không còn thuộc đơn, cần đối chiếu.');
     const release=await removeOrderIntervals(tx,order);
     const actualBlocks=billableBlocks(order.lines[0]?.startAt||order.pickupAt||order.handoverProof?.at||order.returnProof.at,order.returnProof.at);
-    const quote=order.lines.map(l=>approvedLineQuote(l,l.startAt||order.handoverProof!.at||order.pickupAt!,order.returnProof!.at!));
+    const quote=order.lines.map(l=>approvedLineQuote(l,l.startAt||order.handoverProof!.at||order.pickupAt!,order.returnProof!.at!,order.returnAt));
     const pendingCameraIds=order.lines.flatMap((l,i)=>quote[i].pendingCameraLatePricing?[l.itemId]:[]);
     const cameraOvertimeFeeTotal=quote.reduce((sum,q)=>sum+q.cameraLateFee,0);
     const quotedRent=quote.reduce((sum,p)=>sum+p.amount,0);
@@ -351,6 +398,7 @@ export async function PATCH(req:NextRequest,ctx:{params:Promise<{id:string}>}){
     release?.();tx.set(job,{stage:'DONE',updatedAt:now},{merge:true});
    }else if(action==='VOID'||action==='CANCEL'){
     if(action==='CANCEL'&&order.status!=='RESERVED')throw new ApiError(409,'Đơn đã giao, chỉ Admin được hủy có kiểm nhận vật lý.');
+    if(action==='VOID'&&order.clothingPriceVersion===CLOTHING_PRICE_V3&&order.status!=='RESERVED')throw new ApiError(409,'Đơn V3 đã giao không được hủy để tránh mất lịch sử cọc và hồ sơ xử lý.');
     if(action==='VOID'&&b.confirmCleanItems!==true)throw new ApiError(400,'Admin phải xác nhận tất cả đồ đã được kiểm nhận và sạch trước khi hủy.');
     if(action==='VOID'&&order.paid>0)throw new ApiError(409,'Đơn đã thu tiền: cần hoàn tiền/đối soát trước khi xóa.');
     if(action==='CANCEL'&&order.paid>0&&order.bookingKind!=='RESERVE')throw new ApiError(409,'Đơn có tiền đã thu nhưng không phải đặt trước. Admin cần đối soát thủ công trước khi hủy.');
@@ -367,7 +415,7 @@ export async function PATCH(req:NextRequest,ctx:{params:Promise<{id:string}>}){
    }else if(action==='AUTO_RESOLVE_CAMERA_LATE'){
     // Historical beta-3 returned camera orders can be settled automatically without entering a fee.
     if(order.status!=='RETURNED'||!order.cameraLateFeePending||!order.returnProof?.at)throw new ApiError(409,'Không có phí máy ảnh cũ cần tính lại.');
-    const quotes=order.lines.map(l=>approvedLineQuote(l,l.startAt||order.handoverProof?.at||order.pickupAt!,order.returnProof!.at!));
+    const quotes=order.lines.map(l=>approvedLineQuote(l,l.startAt||order.handoverProof?.at||order.pickupAt!,order.returnProof!.at!,order.returnAt));
     const newTotal=quotes.reduce((sum,q)=>sum+q.amount,0);
     const overtime=quotes.reduce((sum,q)=>sum+q.cameraLateFee,0);
     if(newTotal+(order.compensationTotal||0)+(order.otherFeeTotal||0)+(order.lateFeeTotal||0)<order.paid)throw new ApiError(409,'Số đã thu lớn hơn tổng tiền mới, cần Admin đối soát hoàn tiền.');
@@ -428,7 +476,8 @@ export async function PATCH(req:NextRequest,ctx:{params:Promise<{id:string}>}){
         try{pkg=cameraTier?chosenCameraPackageSnapshot(i.cameraModel,start,order.returnAt!,cameraTier):cameraPackageSnapshot(i.cameraModel,start,order.returnAt!);}
         catch(e){throw new ApiError(400,e instanceof Error?e.message:'Gói thuê bổ sung không hợp lệ.');}
       }
-      return {itemId:i.id,name:i.name,sku:i.sku,hangerCode:i.hangerCode,size:i.size,category:i.category,cameraModel:i.cameraModel,cameraSerial:i.cameraSerial,...pkg,dailyRate:i.dailyRate,bufferDays:0,replacementValue:i.replacementValue,startAt:start,startDate:vnDayKey(start),lineTotal:rentalCharge({...i,...pkg},start,order.returnAt!)};});
+      const priceSnapshot=order.clothingPriceVersion===CLOTHING_PRICE_V3?clothingPriceSnapshot(i):{};
+      return {itemId:i.id,...priceSnapshot,name:i.name,sku:i.sku,hangerCode:i.hangerCode,size:i.size,category:i.category,cameraModel:i.cameraModel,cameraSerial:i.cameraSerial,...pkg,dailyRate:i.dailyRate,bufferDays:0,replacementValue:i.replacementValue,startAt:start,startDate:vnDayKey(start),lineTotal:rentalCharge({...i,...pkg,...priceSnapshot},start,order.returnAt!)};});
     const nextLines=[...order.lines,...extra];const total=nextLines.reduce((sum,l)=>sum+l.lineTotal,0);
     const topup=order.bookingKind==='RESERVE'&&order.status==='RESERVED'?Math.max(0,total-order.paid):0;
     let paidAfter=order.paid;
@@ -449,6 +498,7 @@ export async function PATCH(req:NextRequest,ctx:{params:Promise<{id:string}>}){
     
    }else if(action==='EXTEND'){
     if(!order.pickupAt||!order.returnAt||order.returnStage==='AWAITING_ADMIN')throw new ApiError(409,'Không thể gia hạn khi chờ nhận đồ.');
+    if(order.clothingPriceVersion===CLOTHING_PRICE_V3&&Date.parse(now)>=Date.parse(order.returnAt))throw new ApiError(409,'Đã quá hạn trả, không gia hạn hồi tố; nhận trả và tính phí trễ.');
     const candidate=String(b.returnAt||'');if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(candidate))throw new ApiError(400,'Chọn giờ trả mới.');
     const next=new Date(candidate+':00+07:00').toISOString();if(Date.parse(next)<=Date.parse(order.returnAt))throw new ApiError(400,'Giờ trả mới phải muộn hơn giờ cũ.');
     const blocks=billableBlocks(order.lines[0]?.startAt||order.pickupAt,next);

@@ -1,5 +1,5 @@
 'use client';
-import {useCallback,useEffect,useMemo,useState} from 'react';
+import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {CalendarClock,CheckCircle2,Clock3,LoaderCircle,RefreshCcw,Save,ShieldCheck,Users} from 'lucide-react';
 import type {ShiftId,ShiftSeat,ShiftOvertimeAlert} from '@/lib/shift-schedule';
 import {MIN_WORK_DAYS,SHIFT_MAX_STAFF,isoWeekMonday,vnDate,upcomingRegistrationWeek} from '@/lib/shift-schedule';
@@ -7,7 +7,7 @@ import {formatVNDateTime} from '@/lib/vn-datetime';
 
 type Slot = {date:string;id:ShiftId;start:string;end:string;label:string;key:string;members:ShiftSeat[];remaining:number;requestCount:number;requests?:ShiftSeat[]};
 type Week = {weekStart:string;weekEnd:string;slots:Slot[];selected:string[];canEdit:boolean;rosterRevision:number;alerts?:ShiftOvertimeAlert[];
- period:{isOpen:boolean;early?:boolean;weekStart:string;opensAt:string;closesAt:string};stats?:{uid:string;name:string;days:number;shifts:number;compliant:boolean;assignedShifts:number}[]};
+ period:{isOpen:boolean;early?:boolean;manual?:'OPEN'|'CLOSED';weekStart:string;opensAt:string;closesAt:string};stats?:{uid:string;name:string;days:number;shifts:number;compliant:boolean;assignedShifts:number}[]};
 type Caller=<T=unknown>(path:string,init?:RequestInit)=>Promise<T>;
 const dayLabel=(date:string)=>new Date(date+'T00:00:00Z').toLocaleDateString('vi-VN',{weekday:'short',day:'2-digit',month:'2-digit',timeZone:'UTC'});
 const prettyDateTime=(iso:string)=>formatVNDateTime(iso);
@@ -22,13 +22,15 @@ export function GuStaffShifts({api,isAdmin=false,registrationOnly=false,active=t
  const [opening,setOpening]=useState(false);
  const [error,setError]=useState('');
  const [message,setMessage]=useState('');
+ const loadVersion=useRef(0);
  const load=useCallback(async()=>{
+  const request=++loadVersion.current;
   setLoading(true);
-  try{const requested=view==='current'?isoWeekMonday(vnDate(new Date())):upcomingRegistrationWeek(new Date());const response=await api<Week>('shifts'+(requested?'?week='+requested:''));setWeek(response);setDraft(response.selected);setAssignment(null);setSwap([]);setError('');}
-  catch(e){setError(e instanceof Error?e.message:'Không thể tải lịch ca.');}
-  finally{setLoading(false);}
+  try{const requested=view==='current'?isoWeekMonday(vnDate(new Date())):upcomingRegistrationWeek(new Date());const response=await api<Week>('shifts'+(requested?'?week='+requested:''));if(request!==loadVersion.current)return;setWeek(response);setDraft(response.selected);setAssignment(null);setSwap([]);setError('');}
+  catch(e){if(request===loadVersion.current){setWeek(null);setError(e instanceof Error?e.message:'Không thể tải lịch ca.');}}
+  finally{if(request===loadVersion.current)setLoading(false);}
  },[api,view]);
- useEffect(()=>{if(active)void load();},[load,active]);
+ useEffect(()=>{if(active)void load();return()=>{loadVersion.current++;};},[load,active]);
  const selected=new Set(draft);
  const distinctDays=new Set(draft.map(id=>id.slice(0,10))).size;
  const changed=Boolean(week)&&([...week!.selected].sort().join('|')!==[...draft].sort().join('|'));
@@ -39,7 +41,7 @@ export function GuStaffShifts({api,isAdmin=false,registrationOnly=false,active=t
   if(selected.has(slot.key)){setDraft(draft.filter(x=>x!==slot.key));return;}
   setDraft([...draft,slot.key]);
  };
- const openEarly=async()=>{setOpening(true);setError('');setMessage('');try{await api('shifts',{method:'POST',body:JSON.stringify({action:'OPEN_EARLY'})});setView('next');await load();setMessage('Đã mở đăng ký sớm trong 8 giờ cho tuần sau.');}catch(e){setError(e instanceof Error?e.message:'Không mở được đăng ký sớm.');}finally{setOpening(false);}};
+ const setRegistration=async(action:'OPEN_REGISTRATION'|'CLOSE_REGISTRATION'|'AUTO_REGISTRATION')=>{setOpening(true);setError('');setMessage('');try{await api('shifts',{method:'POST',body:JSON.stringify({action})});await load();setMessage('Đã cập nhật trạng thái đăng ký tuần sau.');}catch(e){setError(e instanceof Error?e.message:'Không cập nhật được đăng ký.');}finally{setOpening(false);}};
  const submit=async()=>{
   if(!week?.canEdit||saving||!changed)return;
   if(distinctDays<MIN_WORK_DAYS){setError('Bạn phải chọn ít nhất 5 ngày khác nhau trong tuần trước khi lưu.');return;}
@@ -60,14 +62,14 @@ export function GuStaffShifts({api,isAdmin=false,registrationOnly=false,active=t
   <div className="gu-shifts-header"><div><div className="eyebrow">LỊCH LÀM VIỆC</div><h2><CalendarClock size={24}/> {isAdmin?'Phân ca tuần':'Đăng ký ca tuần'}</h2>
    <p>Ba ca/ngày: <b>08:00–13:00</b>, <b>13:00–17:00</b>, <b>17:00–22:00</b>. Mỗi ca chính thức tối đa {SHIFT_MAX_STAFF} nhân viên. Đăng ký nguyện vọng không giới hạn số người.</p></div>
    <div className="gu-shifts-header-buttons">
-    {!registrationOnly&&<><button className={'btn '+(view==='current'?'btn-dark':'btn-white')} type="button" onClick={()=>setView('current')}>Tuần này</button>
+    {<><button className={'btn '+(view==='current'?'btn-dark':'btn-white')} type="button" onClick={()=>setView('current')}>Tuần này</button>
     <button className={'btn '+(view==='next'?'btn-dark':'btn-white')} type="button" onClick={()=>setView('next')}>Tuần sau</button></>}
-    {isAdmin&&view==='next'&&<button className="btn btn-dark" type="button" disabled={opening||Boolean(week?.period.isOpen&&week.period.early)} onClick={()=>void openEarly()}>{opening?'Đang mở…':'Mở đăng ký sớm · 8 giờ'}</button>}
+    {isAdmin&&view==='next'&&<><button className="btn btn-dark" type="button" disabled={opening} onClick={()=>void setRegistration('OPEN_REGISTRATION')}>Mở đăng ký</button><button className="btn btn-white" type="button" disabled={opening} onClick={()=>void setRegistration('CLOSE_REGISTRATION')}>Đóng đăng ký</button><button className="btn btn-white" type="button" disabled={opening} onClick={()=>void setRegistration('AUTO_REGISTRATION')}>Theo giờ tự động</button></>}
     <button className="btn btn-white" type="button" onClick={()=>void load()} disabled={loading} aria-label="Tải lại lịch ca"><RefreshCcw size={16}/> Làm mới</button>
    </div></div>
-  {loading&&!week&&<div className="center-screen"><LoaderCircle className="spin"/> Đang tải lịch…</div>}
-  {week&&<>
-   <div className="gu-shifts-info"><Clock3 size={18}/><div><b>Tuần {dayLabel(week.weekStart)} – {dayLabel(week.weekEnd)}</b><span>{week.period.early?'Admin đã mở sớm:':'Đăng ký Chủ nhật từ'}  {prettyDateTime(week.period.opensAt)} đến trước {prettyDateTime(week.period.closesAt)} (giờ Việt Nam).</span></div></div>
+  {loading&&<div className="center-screen"><LoaderCircle className="spin"/> Đang tải lịch…</div>}
+  {week&&!loading&&<>
+   <div className="gu-shifts-info"><Clock3 size={18}/><div><b>Tuần {dayLabel(week.weekStart)} – {dayLabel(week.weekEnd)}</b><span>{week.period.manual==='OPEN'?'Admin đang mở đăng ký tuần sau cho tới khi đóng hoặc hết tuần.':week.period.manual==='CLOSED'?'Admin đã đóng đăng ký tuần sau.':`Đăng ký tự động: ${prettyDateTime(week.period.opensAt)} đến trước ${prettyDateTime(week.period.closesAt)} (giờ Việt Nam).`}</span></div></div>
    {!isAdmin&&<p className="gu-shifts-rules"><ShieldCheck size={17}/>{week.canEdit?'Đang mở đăng ký nguyện vọng. Chọn ít nhất 5 ngày, Admin sẽ sắp ca.':'Ngoài giờ đăng ký, xem lịch đã được Admin phân công.'}</p>}
    {isAdmin&&<div className="gu-shifts-info"><div><b>Phân ca và đổi ca</b><p>Chọn Phân ca để sắp tối đa 2 người. Để đổi ca, đánh dấu hai nhân viên thuộc hai ca khác nhau trong tuần.</p><button className="btn btn-dark" type="button" disabled={saving||swap.length!==2||swap[0]?.key===swap[1]?.key||swap[0]?.uid===swap[1]?.uid} onClick={()=>{if(window.confirm('Xác nhận đổi hai ca chính thức?'))void adminAction({action:'SWAP',slotA:swap[0].key,uidA:swap[0].uid,slotB:swap[1].key,uidB:swap[1].uid});}}>Đổi ca ({swap.length}/2)</button></div></div>}
    <div className="gu-shifts-grid">

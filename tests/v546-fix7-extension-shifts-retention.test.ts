@@ -19,7 +19,7 @@ test('Trang phục 1 ngày 50k, 2 ngày 60k, chỉ còn 10k khi đã thu 50k',()
  assert.match(api,/wasExtended=orderGroup\(order\)==='CLOTHING'/);
  assert.match(api,/bookedRentTotal:total,paid:paidAfter/);
 });
-test('Admin early registration lasts exactly 8h, not editable before/after window',()=>{
+test('Legacy 8-hour windows remain readable; manual override supersedes automatic window',()=>{
  const now=new Date('2026-10-27T04:00:00Z');
  const week=upcomingRegistrationWeek(now),window=earlyWindow(now,week);
  assert.equal(week,'2026-11-02');
@@ -28,8 +28,12 @@ test('Admin early registration lasts exactly 8h, not editable before/after windo
  assert.equal(effectiveRegistrationPeriod(now,window).isOpen,true);
  assert.equal(effectiveRegistrationPeriod(new Date(now.getTime()+7*3600_000),window).isOpen,true);
  assert.equal(effectiveRegistrationPeriod(new Date(now.getTime()+8*3600_000),window).isOpen,false);
+ const manual={weekStart:week,opensAt:now.toISOString(),closesAt:week+'T00:00:00+07:00',manual:'OPEN' as const};
+ assert.equal(effectiveRegistrationPeriod(new Date(now.getTime()+24*3600_000),manual).isOpen,true);
+ assert.equal(effectiveRegistrationPeriod(new Date('2026-11-01T13:00:00+07:00'),{...manual,manual:'CLOSED'}).isOpen,false);
+ assert.equal(effectiveRegistrationPeriod(new Date('2026-11-02T00:00:00+07:00'),manual).isOpen,false);
  const endpoint=read('src/app/api/shifts/route.ts');
- assert.match(endpoint,/action!=='OPEN_EARLY'/);assert.match(endpoint,/me.role!=='admin'/);
+ assert.match(endpoint,/OPEN_REGISTRATION/);assert.match(endpoint,/CLOSE_REGISTRATION/);assert.match(endpoint,/AUTO_REGISTRATION/);assert.match(endpoint,/me.role!=='admin'/);
 });
 test('Only delete sensitive evidence after 5 days of completion and after collateral return',()=>{
  const end='2026-10-20T12:00:00.000Z',when=Date.parse(end);

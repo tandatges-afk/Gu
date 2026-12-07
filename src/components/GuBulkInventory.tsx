@@ -10,9 +10,9 @@ import {MAX_BULK_ITEMS,validateBulkNames} from '@/lib/bulk-inventory-rules';
 import ui from './GuBulkInventory.module.css';
 
 type Api=<T=unknown>(path:string,init?:RequestInit)=>Promise<T>;
-type Draft={key:number;name:string;category:string;color:string;requiresLaundry:boolean;replacementValue:number;imagePaths:string[];inspectionAngles:string;cameraModel:string;cameraSerial:string};
+type Draft={key:number;name:string;category:string;color:string;dailyRate:number;requiresLaundry:boolean;replacementValue:number;imagePaths:string[];inspectionAngles:string;cameraModel:string;cameraSerial:string};
 type ServerIssue={row:number;code:string;message:string};
-const createRow=(key:number):Draft=>({key,name:'',category:'Phụ kiện',color:'',requiresLaundry:false,replacementValue:0,imagePaths:[],inspectionAngles:'',cameraModel:'Canon EOS R50',cameraSerial:''});
+const createRow=(key:number):Draft=>({key,name:'',category:'Phụ kiện',color:'',dailyRate:20000,requiresLaundry:false,replacementValue:0,imagePaths:[],inspectionAngles:'',cameraModel:'Canon EOS R50',cameraSerial:''});
 const nameIsReady=(value:string)=>Boolean(value.trim());
 const anglesAreReady=(value:string)=>{const angles=value.split(',').map(a=>a.trim()).filter(Boolean);return angles.length>=1&&angles.length<=10&&new Set(angles).size===angles.length&&angles.every(a=>a.length<=70);};
 
@@ -41,7 +41,7 @@ export function GuBulkInventory({api,categories,existingNames,isAdmin,onSaved}:{
  const append=(source?:Draft)=>{
   if(rows.length>=MAX_BULK_ITEMS||saving)return;
   const key=nextKey.current++;
-  const item=source?{...createRow(key),category:source.category,color:source.color,requiresLaundry:source.requiresLaundry,replacementValue:source.replacementValue,inspectionAngles:source.inspectionAngles,cameraModel:source.cameraModel}:createRow(key);
+  const item=source?{...createRow(key),category:source.category,color:source.color,dailyRate:source.dailyRate,requiresLaundry:source.requiresLaundry,replacementValue:source.replacementValue,inspectionAngles:source.inspectionAngles,cameraModel:source.cameraModel}:createRow(key);
   requestVersion.current++;requestId.current='';setRemoteIssues([]);setError('');setSuccess('');
   focusKey.current=key;setRowQuery('');setOnlyIncomplete(false);
   setRows(previous=>[...previous,item]);
@@ -87,7 +87,7 @@ export function GuBulkInventory({api,categories,existingNames,isAdmin,onSaved}:{
   event.preventDefault();setAttempted(true);setError('');setSuccess('');
   if(uploading.size)return setError('Hãy đợi ảnh tải xong trước khi lưu.');
   if(issues.length){showRowError(issues[0].row,issues[0].message);return;}
-  const items=rows.map(r=>({name:r.name.trim(),category:r.category,color:r.color.trim(),requiresLaundry:r.requiresLaundry,replacementValue:r.replacementValue,imagePaths:r.imagePaths,inspectionAngles:r.inspectionAngles.split(',').map(x=>x.trim()).filter(Boolean),...(isCameraCategory(r.category)?{cameraModel:r.cameraModel,cameraSerial:r.cameraSerial}:{}),referenceShots:{}}));
+  const items=rows.map(r=>({name:r.name.trim(),category:r.category,color:r.color.trim(),dailyRate:r.dailyRate,requiresLaundry:r.requiresLaundry,replacementValue:r.replacementValue,imagePaths:r.imagePaths,inspectionAngles:r.inspectionAngles.split(',').map(x=>x.trim()).filter(Boolean),...(isCameraCategory(r.category)?{cameraModel:r.cameraModel,cameraSerial:r.cameraSerial}:{}),referenceShots:{}}));
   for(let i=0;i<items.length;i++){
    if(!items[i].name)return showRowError(i,'Chưa nhập tên sản phẩm.');
    if(!items[i].inspectionAngles.length||items[i].inspectionAngles.length>10||new Set(items[i].inspectionAngles).size!==items[i].inspectionAngles.length||items[i].inspectionAngles.some(v=>v.length>70))return showRowError(i,'Nhập 1–10 góc chụp khác nhau, tối đa 70 ký tự mỗi góc.');
@@ -155,6 +155,7 @@ export function GuBulkInventory({api,categories,existingNames,isAdmin,onSaved}:{
       <div className={ui.fields}>
        <label className={`${ui.field} ${ui.nameField}`}><span className={ui.fieldTitle}>Tên sản phẩm <b>*</b></span><input data-bulk-name-key={r.key} className="input" required maxLength={120} aria-invalid={Boolean(nameIssue)} placeholder="Ví dụ: Váy hoa cổ vuông" value={r.name} onChange={e=>update(r.key,{name:e.target.value})}/>{nameIssue&&<small className={ui.invalid} role="alert"><AlertCircle size={13}/>{nameIssue}</small>}{showRequired&&!r.name.trim()&&<small className={ui.invalid}>Hãy nhập tên sản phẩm.</small>}</label>
        <label className={`${ui.field} ${ui.categoryField}`}><span className={ui.fieldTitle}>Danh mục</span><select className="input" value={r.category} onChange={e=>{const category=e.target.value;update(r.key,{category,requiresLaundry:!isNonLaundryCategory(category)})}}>{categorySelectOptions(categories,r.category).filter(x=>isAdmin||!isCameraCategory(x)).map(x=><option key={x} value={x}>{x}</option>)}</select></label>
+       {/phụ\s*kiện|phu\s*kien|accessor/i.test(r.category)&&<label className={ui.field}><span className={ui.fieldTitle}>Giá thuê ngày đầu</span><select className="input" value={r.dailyRate} onChange={e=>update(r.key,{dailyRate:Number(e.target.value)})}>{[5000,10000,15000,20000].map(rate=><option value={rate} key={rate}>{rate.toLocaleString('vi-VN')}đ</option>)}</select></label>}
        <label className={`${ui.field} ${ui.colorField}`}><span className={ui.fieldTitle}>Màu sắc</span><input className="input" maxLength={40} value={r.color} onChange={e=>update(r.key,{color:e.target.value})} placeholder="Không bắt buộc"/></label>
        <label className={`${ui.field} ${ui.priceField}`}><span className={ui.fieldTitle}>Giá trị đền bù <b>*</b></span><GuMoneyInput required className="input" maxLength={17} value={r.replacementValue||''} placeholder="Nhập số tiền" onValueChange={raw=>update(r.key,{replacementValue:Number(raw)})}/>{showRequired&&r.replacementValue<=0&&<small className={ui.invalid}>Nhập giá trị lớn hơn 0.</small>}</label>
        <div className={`${ui.field} ${ui.angleField}`}><label htmlFor={`bulk-angle-${r.key}`} className={ui.fieldTitle}>Góc chụp giao / nhận <b>*</b></label><div className={ui.angleControl}><input id={`bulk-angle-${r.key}`} className="input" maxLength={700} value={r.inspectionAngles} placeholder="Ví dụ: Mặt trước, Mặt sau" onChange={e=>update(r.key,{inspectionAngles:e.target.value})}/><div className={ui.anglePresets}><button type="button" disabled={saving} onClick={()=>update(r.key,{inspectionAngles:'Mặt trước, Mặt sau'})}>Trước + sau</button><button type="button" disabled={saving} onClick={()=>update(r.key,{inspectionAngles:'Mặt trước, Mặt sau, Tem sản phẩm'})}>+ Tem</button></div></div>{showRequired&&!anglesAreReady(r.inspectionAngles)&&<small className={ui.invalid}>Nhập 1–10 góc chụp không trùng.</small>}</div>

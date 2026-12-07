@@ -26,7 +26,7 @@ test('catalog views use per-session cache and review cannot click laundry stat',
 });
 test('V5 form stays actionable but validates server-required payment proof',()=>{
  const booking=readFileSync('src/components/GuV5Booking.tsx','utf8');
- assert.match(booking,/disabled=\{busy\}/);
+ assert.match(booking,/disabled=\{busy\|\|Boolean\(checkingItem\)\}/);
  assert.match(booking,/reservationProofId/);
  assert.match(booking,/incomplete\)\{setError\(incomplete\);return;\}/);
 });

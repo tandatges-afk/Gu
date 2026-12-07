@@ -1,8 +1,9 @@
 'use client';
-import {useEffect,useMemo,useState,type FormEvent} from 'react';
+import {useEffect,useMemo,useRef,useState,type FormEvent} from 'react';
 import {ProductImage,type ApiCall} from './GuExtras';
 import {GuSecureUpload} from './GuSecureUpload';
 import {billableBlocks,localDateTimeToISO} from '@/lib/hourly-pricing';
+import {clothingPriceSnapshot} from '@/lib/rental-pricing-v3';
 import {rentalCharge,chosenCameraPackageSnapshot,cameraBasePrice,isCameraCategory,isCameraModel,CAMERA_TIERS,type CameraPackageHours} from '@/lib/camera-rental';
 import type {InventoryItem,Customer,RentalOrder} from '@/lib/types';
 import {money} from '@/lib/rental';
@@ -25,20 +26,21 @@ function addPackageHours(pickup:string,hours:number):string{
  if(!Number.isFinite(date.getTime()))return pickup;
  return new Date(date.getTime()+hours*3600000).toISOString().slice(0,16);
 }
-export function GuV5Booking({items,customers,api,initial,onClose,onSuccess,onCustomerCreated,onCreated,mode='RESERVE',rentalGroup}:{items:InventoryItem[];customers:Customer[];api:ApiCall;initial:{customerId:string;itemIds:string[];note:string;pickupDate?:string;returnDate?:string;pickupHour?:string;returnHour?:string};onClose:()=>void;onSuccess:(message:string)=>Promise<void>;onCustomerCreated:()=>Promise<void>;onCreated?:(id:string)=>void;mode?:'RESERVE'|'PICKUP';rentalGroup:RentalGroup}){
- const [customerId,setCustomerId]=useState(initial.customerId);
- const [selected,setSelected]=useState<string[]>(initial.itemIds.filter(id=>{const item=items.find(i=>i.id===id);return !item||productGroup(item.category)===rentalGroup;}));
- const [pickupAt,setPickupAt]=useState(()=>initialTimes(initial.pickupDate,initial.returnDate,initial.pickupHour,initial.returnHour).pickup);
- const [query,setQuery]=useState('');const [searched,setSearched]=useState<InventoryItem[]>([]);const [selectedRecords,setSelectedRecords]=useState<InventoryItem[]>([]);const [people,setPeople]=useState<Customer[]>([]);const [name,setName]=useState('');const [phone,setPhone]=useState('');const [note,setNote]=useState(initial.note);
+export type BookingDraft={customerId:string;selected:string[];pickupAt:string;name:string;phone:string;note:string;quickCustomer:boolean;cameraPackageHours:CameraPackageHours|'';rentalDaysSelected:number;returnOverride:string};
+export function GuV5Booking({items,customers,api,initial,onClose,onSuccess,onCustomerCreated,onCreated,mode='RESERVE',rentalGroup,draft,onSaveDraft,availableCategories=[]}:{items:InventoryItem[];customers:Customer[];api:ApiCall;initial:{customerId:string;itemIds:string[];note:string;pickupDate?:string;returnDate?:string;pickupHour?:string;returnHour?:string};onClose:()=>void;onSuccess:(message:string)=>Promise<void>;onCustomerCreated:()=>Promise<void>;onCreated?:(id:string)=>void;mode?:'RESERVE'|'PICKUP';rentalGroup:RentalGroup;draft?:BookingDraft;onSaveDraft?:(value:BookingDraft)=>void;availableCategories?:string[]}){
+ const [customerId,setCustomerId]=useState(draft?.customerId??initial.customerId);
+ const [selected,setSelected]=useState<string[]>((draft?.selected??initial.itemIds).filter(id=>{const item=items.find(i=>i.id===id);return !item||productGroup(item.category)===rentalGroup;}));
+ const [pickupAt,setPickupAt]=useState(()=>draft?.pickupAt??initialTimes(initial.pickupDate,initial.returnDate,initial.pickupHour,initial.returnHour).pickup);
+ const [query,setQuery]=useState('');const [category,setCategory]=useState('ALL');const [searched,setSearched]=useState<InventoryItem[]>([]);const [selectedRecords,setSelectedRecords]=useState<InventoryItem[]>([]);const [people,setPeople]=useState<Customer[]>([]);const [name,setName]=useState(draft?.name??'');const [phone,setPhone]=useState(draft?.phone??'');const [note,setNote]=useState(draft?.note??initial.note);
  const [error,setError]=useState('');const [busy,setBusy]=useState(false);
- const [quickCustomer,setQuickCustomer]=useState(false);
+ const [quickCustomer,setQuickCustomer]=useState(draft?.quickCustomer??false);
  const [showPhoneSuggestions,setShowPhoneSuggestions]=useState(false);
  const [paymentDraftId]=useState(()=>crypto.randomUUID());
  const [createRequestId]=useState(()=>crypto.randomUUID());
  const [reservationProofId,setReservationProofId]=useState('');
- const [cameraPackageHours,setCameraPackageHours]=useState<CameraPackageHours|''>('');
- const [rentalDaysSelected,setRentalDaysSelected]=useState(1);
- const [returnOverride,setReturnOverride]=useState('');
+ const [cameraPackageHours,setCameraPackageHours]=useState<CameraPackageHours|''>(draft?.cameraPackageHours??'');
+ const [rentalDaysSelected,setRentalDaysSelected]=useState(draft?.rentalDaysSelected??1);
+ const [returnOverride,setReturnOverride]=useState(draft?.returnOverride??'');
  const available=[...new Map([...items,...searched,...selectedRecords].map(i=>[i.id,i])).values()];
  useEffect(()=>{const missing=selected.filter(id=>![...items,...searched,...selectedRecords].some(i=>i.id===id));
   if(!missing.length)return;let cancelled=false;
@@ -74,15 +76,29 @@ export function GuV5Booking({items,customers,api,initial,onClose,onSuccess,onCus
    }catch{/* Keep invalid draft visible for correction; submit is blocked. */}
   }
  };
- const visible=available.filter(i=>!i.archivedAt&&productGroup(i.category)===rentalGroup&&(!query||matchesProductSearch([i.name,i.hangerCode||'',i.category].join(' '),query)));
- useEffect(()=>{if(!query.trim())return;
- let cancelled=false;const timer=setTimeout(()=>{void api<{results:InventoryItem[]}>('catalog?kind=items&q='+encodeURIComponent(query.trim())+'&size=50&rentalGroup='+rentalGroup).then(res=>{if(!cancelled)setSearched(res.results);}).catch(()=>{if(!cancelled)setSearched([]);});},350);
- return()=>{cancelled=true;clearTimeout(timer);};},[query,api,rentalGroup]);
+ const visible=available.filter(i=>!i.archivedAt&&productGroup(i.category)===rentalGroup&&(category==='ALL'||i.category===category)&&(!query||matchesProductSearch([i.name,i.hangerCode||'',i.category].join(' '),query)));
+ useEffect(()=>{
+ let cancelled=false;const timer=setTimeout(()=>{void api<{results:InventoryItem[]}>('catalog?kind=items&q='+encodeURIComponent(query.trim())+'&size=50&rentalGroup='+rentalGroup+'&category='+encodeURIComponent(category)).then(res=>{if(!cancelled)setSearched(res.results);}).catch(()=>{if(!cancelled)setSearched([]);});},350);
+ return()=>{cancelled=true;clearTimeout(timer);};},[query,api,rentalGroup,category]);
  useEffect(()=>{if(phone.trim().length<3){setPeople([]);return;}let cancelled=false;const timer=setTimeout(()=>{void api<{customers:Customer[]}>('customers?phone='+encodeURIComponent(digits(phone))).then(r=>{if(!cancelled)setPeople(r.customers);}).catch(()=>{if(!cancelled)setPeople([]);});},400);return()=>{cancelled=true;clearTimeout(timer);};},[phone,api,quickCustomer]);
  const blocks=useMemo(()=>{try{return billableBlocks(localDateTimeToISO(pickupAt),localDateTimeToISO(scheduledReturnAt));}catch{return 0;}},[pickupAt,scheduledReturnAt]);
+ const [checkingItem,setCheckingItem]=useState('');
+ const availabilityScope=useRef('');
+ availabilityScope.current=pickupAt+'|'+scheduledReturnAt;
+ const chooseItem=async(item:InventoryItem)=>{
+  if(selected.includes(item.id)){setSelected(v=>v.filter(x=>x!==item.id));return;}
+  if(checkingItem||busy)return;
+  if(selected.length>=12){setError('Tối đa 12 sản phẩm mỗi đơn.');return;}
+  const checkReturn=scheduledReturnAt||(rentalGroup==='CAMERA'?addPackageHours(pickupAt,3):'');
+  if(!checkReturn){setError('Chọn thời gian thuê hợp lệ trước.');return;}
+  const scope=availabilityScope.current;setCheckingItem(item.id);setError('');
+  try{await api('availability',{method:'POST',body:JSON.stringify({mode:'HOURLY',itemIds:[item.id],pickupAt,returnAt:checkReturn})});if(scope!==availabilityScope.current){setError('Thời gian thuê vừa thay đổi, chọn lại sản phẩm.');return;}setSelected(v=>v.includes(item.id)?v:[...v,item.id]);}
+  catch(e){setError(e instanceof Error?e.message:'Không kiểm tra được lịch sản phẩm.');}
+  finally{setCheckingItem('');}
+ };
  const pricedLine=(item:InventoryItem)=>{
   const from=localDateTimeToISO(pickupAt),to=localDateTimeToISO(scheduledReturnAt);
-  if(!isCameraCategory(item.category))return rentalCharge(item,from,to);
+  if(!isCameraCategory(item.category))return rentalCharge({...item,...clothingPriceSnapshot(item)},from,to);
   if(!isCameraModel(item.cameraModel))throw Error('Máy ảnh chưa có mẫu máy hợp lệ.');
   const snapshot=chosenCameraPackageSnapshot(item.cameraModel,from,to,cameraPackageHours);
   return rentalCharge({...item,...snapshot},from,to);
@@ -90,8 +106,8 @@ export function GuV5Booking({items,customers,api,initial,onClose,onSuccess,onCus
  const quoteError=selected.some(id=>{const item=available.find(x=>x.id===id);if(!item||!blocks)return false;try{pricedLine(item);return false;}catch{return true;}});
  const total=selected.reduce((sum,id)=>{const item=available.find(x=>x.id===id);try{return sum+(item&&blocks?pricedLine(item):0);}catch{return sum;}},0);
  const needsPrepay=pickupAt.slice(0,10)>vietnamToday()||mode==='RESERVE';
- const incomplete=returnIssue||((!customerId&&!quickCustomer)?'Chưa chọn khách hàng.':quickCustomer&&(!name.trim()||digits(phone).length<9)?'Cần nhập tên và số điện thoại hợp lệ cho khách mới.':!selected.length?'Chưa chọn sản phẩm.':selected.some(id=>!available.some(item=>item.id===id))?'Đang tải thông tin sản phẩm đã chọn.':selected.some(id=>available.some(item=>item.id===id&&productGroup(item.category)!==rentalGroup))?'Đơn đang chứa sản phẩm khác loại. Hãy tạo đơn riêng.':!blocks?'Ngày giờ thuê chưa hợp lệ.':cameraItems.length&&!cameraPackageHours?'Chưa chọn gói thuê máy ảnh 3h/6h/24h/48h.':quoteError?'Không thể tính giá của ít nhất một sản phẩm.':needsPrepay&&!reservationProofId?'Chưa tải ảnh chứng từ thanh toán thành công.':'');
- const submit=async(e:FormEvent)=>{e.preventDefault();if(busy)return;setError('');
+ const incomplete=returnIssue||((!customerId&&!quickCustomer)?'Chưa chọn khách hàng.':quickCustomer&&(!name.trim()||digits(phone).length!==10)?'Cần nhập tên và số điện thoại đủ 10 số cho khách mới.':!selected.length?'Chưa chọn sản phẩm.':selected.some(id=>!available.some(item=>item.id===id))?'Đang tải thông tin sản phẩm đã chọn.':selected.some(id=>available.some(item=>item.id===id&&productGroup(item.category)!==rentalGroup))?'Đơn đang chứa sản phẩm khác loại. Hãy tạo đơn riêng.':!blocks?'Ngày giờ thuê chưa hợp lệ.':cameraItems.length&&!cameraPackageHours?'Chưa chọn gói thuê máy ảnh 3h/6h/24h/48h.':quoteError?'Không thể tính giá của ít nhất một sản phẩm.':needsPrepay&&!reservationProofId?'Chưa tải ảnh chứng từ thanh toán thành công.':'');
+ const submit=async(e:FormEvent)=>{e.preventDefault();if(busy||checkingItem)return;setError('');
   const fields=Array.from((e.currentTarget as HTMLFormElement).querySelectorAll('.gu-vn-datetime'));
   if(fields.some((group,index)=>{const parts=group.querySelector<HTMLElement>('.gu-vn-date-parts');const clock=group.querySelector<HTMLElement>('.gu-vn-clock');const expected=index===0?pickupAt:scheduledReturnAt;
    return !parts||parts.dataset.vnValid!=='true'||parts.dataset.vnIso!==expected.slice(0,10)||!clock||clock.dataset.vnValid!=='true'||clock.dataset.vnTime!==expected.slice(11,16);
@@ -99,6 +115,7 @@ export function GuV5Booking({items,customers,api,initial,onClose,onSuccess,onCus
   if(incomplete){setError(incomplete);return;}setBusy(true);try{let cid=customerId;
    if(quickCustomer)cid='QUICK_CUSTOMER';
    if(!cid||!selected.length||!blocks)throw Error('Chọn khách, sản phẩm và ngày giờ hợp lệ.');
+   await api('availability',{method:'POST',body:JSON.stringify({mode:'HOURLY',itemIds:selected,pickupAt,returnAt:scheduledReturnAt})});
    if(needsPrepay&&!reservationProofId)throw Error('Cần chụp ảnh xác nhận tiền cọc/tiền thuê trước khi giữ lịch.');
    const r=await api<RentalOrder>('v5/orders',{method:'POST',body:JSON.stringify({customerId:cid,itemIds:selected,pickupAt,returnAt:scheduledReturnAt,note,createRequestId,bookingKind:needsPrepay?'RESERVE':'WALK_IN',reservationPaymentProofId:reservationProofId,paymentDraftId,rentalGroup,cameraPackageHours:cameraItems.length?cameraPackageHours:undefined,...(quickCustomer?{quickCustomer:{name:name.trim(),phone:digits(phone)}}:{})})});
    // A WALK_IN is only completed when HANDOVER succeeds. Until then the
@@ -152,10 +169,10 @@ export function GuV5Booking({items,customers,api,initial,onClose,onSuccess,onCus
    <p className={ui.empty}>Hạn trả mặc định tính theo gói thuê. Có thể cuộn để chỉnh giờ trả: trang phục tự tính lại số ngày; máy ảnh không được vượt gói đã chọn. Nhấn “Đặt lại theo gói thuê” để khôi phục. Khách đến muộn vẫn tính giờ thuê từ giờ hẹn; khách đến sớm tính từ giờ bàn giao thực tế. Hạn trả điều chỉnh theo quy tắc này và luôn kiểm tra trùng lịch.</p>
   </section>
   <section className={ui.section} aria-labelledby="gu-booking-product-title">
-   <div className={ui.sectionHeading}><h3 id="gu-booking-product-title">Sản phẩm thuê</h3><span className={ui.count}>{selected.length} đã chọn</span></div>
+   <div className={ui.sectionHeading}><h3 id="gu-booking-product-title">Sản phẩm thuê</h3><select className="input" aria-label="Danh mục sản phẩm thuê" value={category} onChange={e=>setCategory(e.target.value)}><option value="ALL">Tất cả danh mục</option>{Array.from(new Set([...availableCategories.filter(c=>productGroup(c)===rentalGroup),...available.filter(i=>productGroup(i.category)===rentalGroup).map(i=>i.category)])).sort((a,b)=>a.localeCompare(b,'vi')).map(c=><option key={c}>{c}</option>)}</select><span className={ui.count}>{selected.length} đã chọn</span></div>
    <label className={ui.searchField}><span className={ui.srOnly}>Tìm sản phẩm theo tên hoặc mã</span><input aria-label={rentalGroup==='CAMERA'?'Tìm máy ảnh':'Tìm trang phục hoặc phụ kiện'} className="input" value={query} onChange={e=>setQuery(e.target.value)} placeholder="Tìm sản phẩm theo tên hoặc mã…"/></label>
    <div className={`gu-v5-product-select ${ui.productList}`}>
-    {visible.filter(i=>selected.includes(i.id)).concat(visible.filter(i=>!selected.includes(i.id))).slice(0,80).map(i=><button type="button" key={i.id} aria-pressed={selected.includes(i.id)} className={'gu-v5-product '+ui.productRow+' '+(selected.includes(i.id)?'gu-v5-selected '+ui.chosen:'')} onClick={()=>setSelected(v=>v.includes(i.id)?v.filter(x=>x!==i.id):[...v,i.id])}><ProductImage paths={i.imagePaths}/><span><b>{i.name}</b><small>{i.hangerCode||i.sku} · {i.cameraSerial?'Serial '+i.cameraSerial+' · ':''}{i.category}</small></span><strong>{selected.includes(i.id)?'✓ Đã chọn':'Chọn'}</strong></button>)}
+    {visible.filter(i=>selected.includes(i.id)).concat(visible.filter(i=>!selected.includes(i.id))).slice(0,80).map(i=><button type="button" key={i.id} aria-pressed={selected.includes(i.id)} className={'gu-v5-product '+ui.productRow+' '+(selected.includes(i.id)?'gu-v5-selected '+ui.chosen:'')} disabled={Boolean(checkingItem)||busy} onClick={()=>void chooseItem(i)}><ProductImage paths={i.imagePaths}/><span><b>{i.name}</b><small>{i.hangerCode||i.sku} · {i.cameraSerial?'Serial '+i.cameraSerial+' · ':''}{i.category}</small></span><strong>{checkingItem===i.id?'Đang kiểm tra…':selected.includes(i.id)?'✓ Đã chọn':'Chọn'}</strong></button>)}
     {visible.length===0&&<p className={ui.empty}>Không tìm thấy sản phẩm phù hợp.</p>}
    </div>
   </section>
@@ -163,10 +180,10 @@ export function GuV5Booking({items,customers,api,initial,onClose,onSuccess,onCus
   {cameraPackageHours!==''&&cameraItems.map(item=>isCameraModel(item.cameraModel)?<p key={item.id} className="gu-camera-package-preview">{item.name} · {item.hangerCode||item.cameraSerial} · Gói {cameraPackageHours}h: {money(cameraBasePrice(item.cameraModel,cameraPackageHours))}. Quá hạn thực tế: +10.000đ mỗi giờ trễ bắt đầu.</p>:<p key={item.id} className="field-error">{item.name} chưa có mẫu máy hợp lệ.</p>)}</section>}
   {quoteError&&<div className="inline-alert danger-alert">Có sản phẩm không đủ thông tin để tính giá. Kiểm tra mẫu máy ảnh hoặc khoảng giờ thuê.</div>}
   <div className={`booking-total ${ui.summary}`}><div><b>{selected.length} sản phẩm · {rentalGroup==='CAMERA'?(cameraPackageHours?`Gói máy ảnh ${cameraPackageHours} giờ`:'Chưa chọn gói máy ảnh'):`${blocks||'—'} chu kỳ 24 giờ`}</b></div><strong>{money(total)}</strong></div>
-  {needsPrepay&&<section className={`gu-v52-prepay ${ui.prepay}`}><strong>ĐẶT TRƯỚC · THU TRƯỚC TIỀN THUÊ ĐỂ GIỮ LỊCH</strong><div className="booking-total"><span>Khách cần thanh toán ngay</span><strong>{money(total)}</strong></div>{rentalGroup==='CLOTHING'&&<p>Giá thuê: trang phục từ 50.000đ, phụ kiện từ 20.000đ cho 24 giờ đầu mỗi món. Khi khách đến lấy vẫn phải nhận thêm cọc tài sản 300.000đ/trang phục, 200.000đ/phụ kiện hoặc giữ CCCD. Cọc tài sản không phải tiền thuê.</p>}
+  {needsPrepay&&<section className={`gu-v52-prepay ${ui.prepay}`}><strong>ĐẶT TRƯỚC · THU TRƯỚC TIỀN THUÊ ĐỂ GIỮ LỊCH</strong><div className="booking-total"><span>Khách cần thanh toán ngay</span><strong>{money(total)}</strong></div>{rentalGroup==='CLOTHING'&&<p>Giá thuê: trang phục từ 50.000đ, phụ kiện từ 5.000đ đến 20.000đ cho 24 giờ đầu mỗi món. Khi khách đến lấy vẫn phải nhận thêm cọc tài sản 300.000đ/trang phục, 200.000đ/phụ kiện hoặc giữ CCCD. Cọc tài sản không phải tiền thuê.</p>}
 <GuSecureUpload purpose="reservation" draftId={paymentDraftId} onUploaded={setReservationProofId} label="Chụp chứng từ tiền thuê đã nhận"/></section>}
   <label className={`${ui.field} ${ui.noteField}`}><span>Ghi chú đơn</span><input className="input" value={note} onChange={e=>setNote(e.target.value)}/></label>
   {incomplete&&<p className="gu-booking-blockers" role="status">{incomplete}</p>}
-  <div className={`modal-actions ${ui.actions}`}><button type="button" className="btn btn-white" onClick={onClose}>Đóng</button><button type="submit" className="btn btn-dark" disabled={busy}>{busy?'Đang tạo…':needsPrepay?'Thu tiền thuê & giữ lịch':'Tiếp tục · Chụp bàn giao'}</button></div>
+  <div className={`modal-actions ${ui.actions}`}>{onSaveDraft&&<button type="button" className="btn btn-white" disabled={busy||Boolean(checkingItem)||Boolean(reservationProofId)} onClick={()=>onSaveDraft({customerId,selected,pickupAt,name,phone,note,quickCustomer,cameraPackageHours,rentalDaysSelected,returnOverride})}>Lưu nháp</button>}<button type="button" className="btn btn-white" onClick={onClose}>Đóng</button><button type="submit" className="btn btn-dark" disabled={busy||Boolean(checkingItem)}>{busy?'Đang tạo…':needsPrepay?'Thu tiền thuê & giữ lịch':'Tiếp tục · Chụp bàn giao'}</button></div>
  </form>;
 }

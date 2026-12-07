@@ -1,3 +1,4 @@
+import {accessoryRate} from '@/lib/rental-pricing-v3';
 import {validVisualSignature,validVisualIndexEntries} from '@/lib/visual-index';
 import { NextRequest, NextResponse } from 'next/server';
 import {productSearchBigrams} from '@/lib/product-search';
@@ -33,7 +34,7 @@ export async function POST(req:NextRequest) {
     if(camera&&!cameraModel)throw new ApiError(400,'Chọn mẫu máy Canon EOS R50 hoặc Canon M50.');
     const cameraSerial=camera?normalizedSerial(b.cameraSerial):undefined;
     const serialRef=cameraSerial?db().collection('cameraSerialIndex').doc(cameraSerial):null;
-    const dailyRate=camera?0:rentalKind(category)==='ACCESSORY'?20000:50000;
+    const dailyRate=camera?0:rentalKind(category)==='ACCESSORY'?accessoryRate(b.dailyRate):50000;
     // No selectable buffer: availability is determined by actual reservations and laundry status.
     if(!Array.isArray(b.imagePaths)||b.imagePaths.length>5||b.imagePaths.some(p=>!validProductImageUrl(p,me.uid,process.env.CLOUDINARY_CLOUD_NAME||'')))throw new ApiError(400,'Ảnh phải được tải lên từ tài khoản của bạn (tối đa 5 ảnh).');
     if(!isNonLaundryCategory(category)&&typeof b.requiresLaundry!=='boolean')throw new ApiError(400,'Vui lòng xác nhận việc giặt với trang phục.');

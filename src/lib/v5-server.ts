@@ -20,6 +20,24 @@ export async function checkIntervalAvailability(tx:Transaction,slots:IntervalRef
   if(active.some(p=>p.orderId!==orderId&&overlap(p.start,p.end,slots[i].start,slots[i].end))||
    (legacy[i].exists&&legacy[i].data()?.orderId!==orderId))throw new ApiError(409,'Sản phẩm đã được giữ trong khoảng giờ đã chọn.',{itemId:slots[i].itemId,day:slots[i].day});
  }
+ // Cross-check authoritative active order documents so a missing/stale interval row
+ // cannot make a reserved item appear free. All reads occur under the same PG lock.
+ if(slots.length){
+  const minDay=slots.map(s=>s.day).sort()[0],maxDay=slots.map(s=>s.day).sort().at(-1)!;
+  const activeOrders=await tx.get(db().collection('orders').where('status','in',['RESERVED','PICKED_UP']).where('pickupDate','<=',maxDay).where('returnDate','>=',minDay));
+  for(const doc of activeOrders.docs){
+   if(doc.id===orderId)continue;
+   const order=doc.data() as RentalOrder;
+   const relevant=slots.filter(slot=>order.lines?.some(line=>line.itemId===slot.itemId));
+   if(!relevant.length)continue;
+   // Legacy calendar-date reservations occupy every selected date inclusively.
+   const timed=Boolean(order.pickupAt&&order.returnAt&&Number.isFinite(Date.parse(order.pickupAt))&&Number.isFinite(Date.parse(order.returnAt))&&Date.parse(order.returnAt)>Date.parse(order.pickupAt));
+   for(const slot of relevant){
+    if(timed?overlap(order.pickupAt!,order.returnAt!,slot.start,slot.end):order.pickupDate<=slot.day&&order.returnDate>=slot.day)
+     throw new ApiError(409,'Sản phẩm đã có lịch thuê trong thời gian đã chọn.',{itemId:slot.itemId,day:slot.day});
+   }
+  }
+ }
  return prior;
 }
 export function createIntervalWrites(tx:Transaction,slots:IntervalRef[],prior:Awaited<ReturnType<typeof checkIntervalAvailability>>,orderId:string){

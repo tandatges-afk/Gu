@@ -5,8 +5,8 @@ import {productSearchText} from './product-search.ts';
  */
 export const VN_SEARCH_FROM='àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ';
 export const VN_SEARCH_TO='aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd';
-export type SubstringKind='items'|'customers';
-export function buildSubstringCatalogQuery(input:{kind:SubstringKind;term:string;take:number;afterId?:string;mode?:string;status?:string;category?:string;rentalGroup?:string}){
+export type SubstringKind='items'|'customers'|'orders';
+export function buildSubstringCatalogQuery(input:{kind:SubstringKind;term:string;take:number;afterId?:string;mode?:string;status?:string;category?:string;rentalGroup?:string;activeOrdersOnly?:boolean}){
  const {kind,term,take,afterId,mode='',status='ALL',category='ALL',rentalGroup='ALL'}=input;
  if(!Number.isInteger(take)||take<1||take>50)throw Error('Page size invalid');
  if(afterId&&!/^[\w-]{1,128}$/.test(afterId))throw Error('Cursor invalid');
@@ -17,12 +17,19 @@ export function buildSubstringCatalogQuery(input:{kind:SubstringKind;term:string
  const bind=(v:unknown)=>{params.push(v);return '$'+params.length;};
  // Normalize Vietnamese chars before comparing. Numeric code searches are
  // combined with name search unless the caller explicitly requests code-only.
- const folded=`translate(lower(concat_ws(' ',data->>'name',${kind==='items'?"data->>'size',data->>'color',data->>'category'":"''"})), $2, $3)`;
+ const fields=kind==='orders'?"data->>'customerName',data->>'code'":kind==='items'?"data->>'name',data->>'size',data->>'color',data->>'category'":"data->>'name'";
+ const folded=`translate(lower(concat_ws(' ',${fields})), $2, $3)`;
  let filter='collection=$1';
  const needles:string[]=[];
  if(mode!=='code'&&normalized)needles.push(`${folded} LIKE ${bind('%'+normalized+'%')}`);
  if(kind==='items'&&code)needles.push(`lower(coalesce(data->>'hangerCode','')) LIKE ${bind('%'+code+'%')}`);
  if(kind==='customers'&&digits)needles.push(`regexp_replace(coalesce(data->>'phone',''),'[^0-9]','','g') LIKE ${bind('%'+digits+'%')}`);
+ if(kind==='orders'){
+  if(code)needles.push(`lower(coalesce(data->>'code','')) LIKE ${bind('%'+code+'%')}`);
+  if(digits)needles.push(`regexp_replace(coalesce(data->>'customerPhone',''),'[^0-9]','','g') LIKE ${bind('%'+digits+'%')}`);
+  if(input.activeOrdersOnly)filter+=" AND data->>'status' IN ('RESERVED','PICKED_UP')";
+  if(rentalGroup!=='ALL')filter+=` AND data->>'rentalGroup'=${bind(rentalGroup)}`;
+ }
  if(!needles.length)filter+=' AND FALSE';else filter+=' AND ('+needles.join(' OR ')+')';
  if(kind==='items'){
   filter+=" AND NOT (data ? 'archivedAt' AND coalesce(data->>'archivedAt','') NOT IN ('','null'))";

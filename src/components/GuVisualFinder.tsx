@@ -4,6 +4,7 @@ import {RefreshCcw,Search,AlertCircle} from 'lucide-react';
 import {imageSignature} from '@/lib/visual-image';
 import {preparePhonePhoto} from '@/lib/mobile-images';
 import {rankVisualCandidates,type VisualIndexEntry} from '@/lib/visual-index';
+import {GuProductPhotoPreview,previewableProductPhotos} from './GuProductPhotoPreview';
 import {ProductImage,type ApiCall} from './GuExtras';
 import type {InventoryItem} from '@/lib/types';
 import {visibleStockLabel,type VisualAvailabilityState} from '@/lib/visual-availability';
@@ -22,6 +23,7 @@ function StatusInfo({info,pending}:{info:VisualAvailabilityState|undefined;pendi
  </div>;
 }
 export function GuVisualFinder({api,onChoose,active=true,isAdmin=false,availableCategories=[]}:{api:ApiCall;onChoose?:(item:InventoryItem)=>void;active?:boolean;isAdmin?:boolean;availableCategories?:string[]}){
+ const [photoItem,setPhotoItem]=useState<InventoryItem|null>(null);
  const [file,setFile]=useState<File|null>(null);const [chosen,setChosen]=useState<InventoryItem|null>(null);
  const [copyNote,setCopyNote]=useState('');const [results,setResults]=useState<Hit[]>([]);
  const [loading,setLoading]=useState(false);
@@ -122,9 +124,10 @@ export function GuVisualFinder({api,onChoose,active=true,isAdmin=false,available
   {note&&<p className={styles.note} role="status"><AlertCircle size={16}/>{note}</p>}
   {availabilityError&&<div className="inline-alert danger-alert" role="alert">{availabilityError} <button type="button" className="btn btn-white" onClick={()=>void loadAvailability(results.map(r=>r.item),token.current)}>Thử lại</button></div>}
   {!!results.length&&<div className={styles.toolbar}><strong>{results.length} món vượt ngưỡng tương đồng</strong><button className="btn btn-white" type="button" disabled={availabilityLoading} onClick={()=>void loadAvailability(results.map(r=>r.item),token.current)}><RefreshCcw size={15}/> Cập nhật tình trạng</button></div>}
-  <div className={styles.grid} aria-live="polite">{results.map(({item,distance,referenceCount},i)=><button key={item.id} className={styles.result} type="button" onClick={()=>{setChosen(item);onChoose?.(item);}}><ProductImage paths={item.imagePaths}/>
+  <div className={styles.grid} aria-live="polite">{results.map(({item,distance,referenceCount},i)=><button key={item.id} className={styles.result} type="button" onClick={()=>{setChosen(item);if(previewableProductPhotos(item.imagePaths).length)setPhotoItem(item);onChoose?.(item);}}><ProductImage paths={item.imagePaths}/>
     <div><div className={styles.resultHeading}><strong>{item.name}</strong><small>#{i+1}</small></div><p>{item.hangerCode||item.sku} · {item.category}</p><span className={styles.matchLabel}>{distance<.12?'Rất gần ảnh mẫu':'Có nét tương đồng'} · so với {referenceCount} ảnh</span><StatusInfo info={availability[item.id]} pending={availabilityLoading}/></div>
   </button>)}</div>
   {chosen&&<aside className={`${styles.chosen} gu-v5-found-detail`}><h4>Đối chiếu: {chosen.name}</h4><ProductImage paths={chosen.imagePaths}/><p><b>{chosen.hangerCode||chosen.sku}</b> · {chosen.category}</p><StatusInfo info={availability[chosen.id]} pending={availabilityLoading}/><button className="btn btn-white" type="button" onClick={()=>void navigator.clipboard.writeText(chosen.hangerCode||chosen.sku).then(()=>setCopyNote('Đã sao chép mã sản phẩm.')).catch(()=>setCopyNote('Không thể sao chép trên thiết bị này.'))}>Sao chép mã</button>{copyNote&&<small>{copyNote}</small>}</aside>}
+ {photoItem&&<GuProductPhotoPreview name={photoItem.name} paths={previewableProductPhotos(photoItem.imagePaths)} onClose={()=>setPhotoItem(null)}/>}
  </section>;
 }
