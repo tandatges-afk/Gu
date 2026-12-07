@@ -42,7 +42,7 @@ export async function staffUser(req: NextRequest, options?:{allowSchedule?:boole
     const record=await db().collection('shiftWeeks').doc(monday).get();
     shift=currentStaffAccess(new Date(),uid,(record.exists?record.data():null) as ShiftWeekRecord|null);
     // Grace exists only for an ALREADY-authenticated worker finishing the shift.
-    // A new Firebase login after shift end cannot enter the 15-minute grace.
+    // A new Firebase login after shift end cannot enter the 30-minute grace.
     if(shift.grace&&(!shift.shiftEndedAt||!authAtMs||authAtMs>=Date.parse(shift.shiftEndedAt)))
       shift={...shift,canWork:false};
     // Optional migration cutover: do not lock out all existing employees mid-week.
@@ -52,7 +52,7 @@ export async function staffUser(req: NextRequest, options?:{allowSchedule?:boole
       try{if(isoWeekMonday(enforceFrom)===enforceFrom)shift={...shift,canWork:true,grace:false,allowedUntil:null};}
       catch{/* Ignore malformed rollout date; enforce the normal shift policy. */}
     }
-    if(!options?.allowSchedule&&!shift.canWork)throw new ApiError(403,'Ngoài ca làm việc đã đăng ký. Chỉ được truy cập quản lý trong ca và 15 phút sau khi kết thúc.',{code:'SHIFT_REQUIRED'});
+    if(!options?.allowSchedule&&!shift.canWork)throw new ApiError(403,'Ngoài ca làm việc đã đăng ký. Chỉ được truy cập quản lý từ 15 phút trước ca đến 30 phút sau ca, hoặc đến hạn Admin gia hạn.',{code:'SHIFT_REQUIRED'});
   }
   return {uid,role:normalizedRole,name:String(staff.data()?.name??''),shift};
 }

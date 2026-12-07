@@ -4,16 +4,19 @@
 export const TIME_ZONE = 'Asia/Ho_Chi_Minh';
 export const SHIFT_MAX_STAFF = 2;
 export const MIN_WORK_DAYS = 5;
-export const SHIFT_GRACE_MINUTES = 15;
+export const SHIFT_EARLY_MINUTES = 15;
+export const SHIFT_GRACE_MINUTES = 30;
+export const SHIFT_ALERT_MINUTES = 15;
+export const SHIFT_MAX_EXTENSION_MINUTES = 120;
 export const SHIFT_DEFS = [
   {id:'S1', label:'Ca sáng', start:'08:00', end:'13:00'},
   {id:'S2', label:'Ca trưa', start:'13:00', end:'17:00'},
   {id:'S3', label:'Ca tối', start:'17:00', end:'22:00'},
 ] as const;
 export type ShiftId = typeof SHIFT_DEFS[number]['id'];
-export type ShiftSeat = {uid:string;name:string;registeredAt:string};
+export type ShiftSeat = {uid:string;name:string;registeredAt:string;extendedUntil?:string;overtimeNotifiedAt?:string};
 export type ShiftSeats = Record<string,ShiftSeat[]>;
-export type ShiftWeekRecord = {weekStart:string;seats:ShiftSeats;updatedAt?:string};
+export type ShiftWeekRecord = {weekStart:string;seats:ShiftSeats;requests?:ShiftSeats;rosterRevision?:number;updatedAt?:string};
 const VN_OFFSET_MS = 7*60*60*1000;
 const MS_DAY = 24*60*60*1000;
 function dateUTC(day:string){
@@ -64,25 +67,74 @@ export function uniqueSelections(ids:unknown,monday:string){
 export function myShifts(seats:ShiftSeats,uid:string,monday:string){
  return shiftSlots(monday).filter(s=>(seats[s.key]||[]).some(x=>x.uid===uid));
 }
+export function seatDeadline(slot:{date:string;end:string},seat:ShiftSeat){
+ const end=shiftStartMillis(slot.date,slot.end);
+ const limit=Math.min(end+SHIFT_MAX_EXTENSION_MINUTES*60_000,shiftStartMillis(addShiftDays(slot.date,1),'00:00'));
+ const extended=Date.parse(seat.extendedUntil||'');
+ return Math.max(end+SHIFT_GRACE_MINUTES*60_000,Number.isFinite(extended)?Math.min(extended,limit):0);
+}
 export function currentStaffAccess(now:Date,uid:string,record?:ShiftWeekRecord|null){
- const today=vnDate(now);const monday=isoWeekMonday(today);
+ const monday=isoWeekMonday(vnDate(now));
  const week=record?.weekStart===monday?record:null;
  const shifts=week?myShifts(week.seats||{},uid,monday):[];
- const current=shifts.find(s=>now.getTime()>=shiftStartMillis(s.date,s.start)&&now.getTime()<shiftStartMillis(s.date,s.end));
- // A staff session remains permitted for exactly 15 minutes after an assigned
- // shift, including when this is the last shift of the day.
- const grace=shifts.find(s=>now.getTime()>=shiftStartMillis(s.date,s.end)&&now.getTime()<shiftStartMillis(s.date,s.end)+SHIFT_GRACE_MINUTES*60_000);
- const slot=current||grace;
- const next=shifts.filter(s=>shiftStartMillis(s.date,s.start)>now.getTime()).sort((a,b)=>shiftStartMillis(a.date,a.start)-shiftStartMillis(b.date,b.start))[0];
- return {
-   canWork:Boolean(slot),
-   grace:Boolean(!current&&grace),
-   activeSlot:slot?.key||null,
-   shiftEndedAt:slot?new Date(shiftStartMillis(slot.date,slot.end)).toISOString():null,
-   allowedUntil:slot?new Date(shiftStartMillis(slot.date,slot.end)+SHIFT_GRACE_MINUTES*60_000).toISOString():null,
-   nextSlot:next?{id:next.key,startAt:new Date(shiftStartMillis(next.date,next.start)).toISOString()}:null,
-   weekStart:monday,
- };
+ const t=now.getTime();
+ const start=(s:typeof shifts[number])=>shiftStartMillis(s.date,s.start);
+ const end=(s:typeof shifts[number])=>shiftStartMillis(s.date,s.end);
+ const deadline=(s:typeof shifts[number])=>seatDeadline(s,week!.seats[s.key].find(m=>m.uid===uid)!);
+ const current=shifts.find(s=>t>=start(s)&&t<end(s));
+ const early=shifts.find(s=>t>=start(s)-SHIFT_EARLY_MINUTES*60_000&&t<start(s));
+ const grace=shifts.filter(s=>t>=end(s)&&t<deadline(s)).sort((a,b)=>end(b)-end(a))[0];
+ const slot=current||early||grace;
+ const next=shifts.find(s=>start(s)>t);
+ const overtime=Boolean(slot&&!current&&!early&&t>=end(slot)+SHIFT_ALERT_MINUTES*60_000);
+ return {canWork:Boolean(slot),grace:Boolean(slot&&!current&&!early),early:Boolean(slot&&!current&&early),overtime,
+   overtimeNotified:Boolean(slot&&week?.seats?.[slot.key]?.find(m=>m.uid===uid)?.overtimeNotifiedAt),
+   activeSlot:slot?.key||null,shiftEndedAt:slot?new Date(end(slot)).toISOString():null,
+   allowedUntil:slot?new Date(deadline(slot)).toISOString():null,
+   nextSlot:next?{id:next.key,startAt:new Date(start(next)).toISOString()}:null,weekStart:monday};
+}
+export type ShiftOvertimeAlert={uid:string;name:string;slotKey:string;weekStart:string;label:string;endedAt:string;allowedUntil:string;notifiedAt:string;active:boolean};
+export function overtimeAlerts(now:Date,record:ShiftWeekRecord):ShiftOvertimeAlert[]{
+ return shiftSlots(record.weekStart).flatMap(slot=>(record.seats?.[slot.key]||[]).filter(m=>m.overtimeNotifiedAt).map(m=>({uid:m.uid,name:m.name,slotKey:slot.key,weekStart:record.weekStart,label:slot.date+' '+slot.label,endedAt:new Date(shiftStartMillis(slot.date,slot.end)).toISOString(),allowedUntil:new Date(seatDeadline(slot,m)).toISOString(),notifiedAt:m.overtimeNotifiedAt!,active:currentStaffAccess(now,m.uid,record).overtime&&currentStaffAccess(now,m.uid,record).activeSlot===slot.key})));
+}
+/** Legacy rosters remain authoritative; only the first new edit snapshots old preferences. */
+export function requestedSeats(record:ShiftWeekRecord):ShiftSeats{return record.requests??record.seats;}
+export function applyStaffPreference(input:{weekStart:string;requests:ShiftSeats;uid:string;name:string;slotIds:string[];now:string}){
+ const selected=uniqueSelections(input.slotIds,input.weekStart);
+ const next:ShiftSeats={};
+ for(const slot of shiftSlots(input.weekStart)){
+  const old=input.requests[slot.key]||[];
+  const others=old.filter(m=>m.uid!==input.uid).map(({uid,name,registeredAt})=>({uid,name,registeredAt}));
+  const previous=old.find(m=>m.uid===input.uid);
+  next[slot.key]=selected.includes(slot.key)?[...others,{uid:input.uid,name:input.name,registeredAt:previous?.registeredAt||input.now}]:others;
+ }
+ return next;
+}
+export function replaceAssignedSlot(record:ShiftWeekRecord,key:string,members:ShiftSeat[],now:Date){
+ const slot=shiftSlots(record.weekStart).find(s=>s.key===key);
+ if(!slot||now.getTime()>=shiftStartMillis(slot.date,slot.end))throw Error('Không thể sửa ca đã kết thúc hoặc không hợp lệ.');
+ if(members.length>SHIFT_MAX_STAFF||new Set(members.map(m=>m.uid)).size!==members.length)throw Error('Ca tối đa 2 nhân viên khác nhau.');
+ const old=record.seats[key]||[];
+ return {...record.seats,[key]:members.map(m=>old.find(x=>x.uid===m.uid)||{uid:m.uid,name:m.name,registeredAt:m.registeredAt})};
+}
+export function swapAssignedSlots(record:ShiftWeekRecord,a:{key:string;uid:string},b:{key:string;uid:string},now:Date){
+ if(a.key===b.key||a.uid===b.uid)throw Error('Chọn hai ca và hai nhân viên khác nhau.');
+ const left=record.seats[a.key]||[],right=record.seats[b.key]||[];
+ const x=left.find(m=>m.uid===a.uid),y=right.find(m=>m.uid===b.uid);
+ if(!x||!y||left.some(m=>m.uid===b.uid)||right.some(m=>m.uid===a.uid))throw Error('Lịch đã thay đổi hoặc nhân viên bị trùng ca.');
+ const fresh=(m:ShiftSeat)=>({uid:m.uid,name:m.name,registeredAt:now.toISOString()});
+ const seats=replaceAssignedSlot(record,a.key,left.map(m=>m.uid===a.uid?fresh(y):m),now);
+ return replaceAssignedSlot({...record,seats},b.key,right.map(m=>m.uid===b.uid?fresh(x):m),now);
+}
+export function extendAssignedSlot(record:ShiftWeekRecord,key:string,uid:string,minutes:number,now:Date){
+ const slot=shiftSlots(record.weekStart).find(s=>s.key===key);
+ const seat=record.seats[key]?.find(m=>m.uid===uid);
+ const access=currentStaffAccess(now,uid,record);
+ if(!slot||!seat||!access.overtime||access.activeSlot!==key||!seat.overtimeNotifiedAt||![15,30,60].includes(minutes))throw Error('Chỉ gia hạn ca đang kéo dài đã báo Admin; chọn 15, 30 hoặc 60 phút.');
+ const end=shiftStartMillis(slot.date,slot.end),limit=Math.min(end+SHIFT_MAX_EXTENSION_MINUTES*60_000,shiftStartMillis(addShiftDays(slot.date,1),'00:00'));
+ const previous=seatDeadline(slot,seat),until=Math.min(previous+minutes*60_000,limit);
+ if(until<=previous)throw Error('Ca đã đạt giới hạn gia hạn 120 phút sau giờ kết thúc.');
+ return {...record.seats,[key]:record.seats[key].map(m=>m.uid===uid?{...m,extendedUntil:new Date(until).toISOString()}:m)};
 }
 export function rosterStats(seats:ShiftSeats,monday:string){
  const stats=new Map<string,{name:string;days:Set<string>;shifts:number}>();
@@ -91,22 +143,4 @@ export function rosterStats(seats:ShiftSeats,monday:string){
   st.days.add(slot.date);st.shifts++;stats.set(member.uid,st);
  }
  return [...stats.entries()].map(([uid,x])=>({uid,name:x.name,days:x.days.size,shifts:x.shifts,compliant:x.days.size>=MIN_WORK_DAYS})).sort((a,b)=>a.name.localeCompare(b.name,'vi'));
-}
-/** Compute new roster inside an atomic Firestore transaction. Throws if any slot is full.
- * Existing seats retain their initial registeredAt even if user revises other slots.
- */
-export function applyStaffRegistration(input:{weekStart:string;seats:ShiftSeats;uid:string;name:string;slotIds:string[];now:string}){
- const {weekStart,uid,name,now}=input;
- const selection=uniqueSelections(input.slotIds,weekStart);
- const selected=new Set(selection);
- const slots=shiftSlots(weekStart);
- const previous=slots.filter(s=>(input.seats[s.key]||[]).some(m=>m.uid===uid)).map(s=>s.key);
- const next:ShiftSeats={};
- for(const s of slots){
-  const original=(input.seats[s.key]||[]);
-  const others=original.filter(member=>member.uid!==uid);
-  if(selected.has(s.key)&&others.length>=SHIFT_MAX_STAFF)throw Error(`Ca ${s.date} ${s.label} đã đủ 2 nhân viên. Tải lại danh sách ca.`);
-  next[s.key]=selected.has(s.key)?[...others,original.find(member=>member.uid===uid)||{uid,name,registeredAt:now}]:others;
- }
- return {seats:next,previous,selected:selection};
 }

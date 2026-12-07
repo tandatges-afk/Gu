@@ -30,6 +30,7 @@ import {GuSystem} from '@/components/GuSystem';
 import {GuMoneyInput} from '@/components/GuMoneyInput';
 import {GuBulkInventory} from '@/components/GuBulkInventory';
 import {GuPwaSetup,GuInstallApp} from '@/components/GuPwa';
+import type {ShiftOvertimeAlert} from '@/lib/shift-schedule';
 import {GuStaffShifts} from '@/components/GuStaffShifts';
 import {type CalendarFilter} from '@/lib/smart-calendar';
 import {getProductCode} from '@/lib/hanger-code';
@@ -92,8 +93,9 @@ export default function Home() {
   const [user,setUser]=useState<User|null>(null);
   const [authReady,setAuthReady]=useState(false);
   const wasWorkingRef=useRef(false);
+  const shiftDeadlineRef=useRef<number|null>(null);
   const dashboardLoadedRef=useRef(false);
-  const [shiftSession,setShiftSession]=useState<{role:'admin'|'staff';name:string;access:'WORK'|'REGISTER'|'DENIED';message:string|null;shift?:{allowedUntil:string|null;grace:boolean;activeSlot:string|null;shiftEndedAt:string|null}|null}|null>(null);
+  const [shiftSession,setShiftSession]=useState<{role:'admin'|'staff';name:string;access:'WORK'|'REGISTER'|'DENIED';message:string|null;alerts?:ShiftOvertimeAlert[];shift?:{allowedUntil:string|null;grace:boolean;overtime?:boolean;overtimeNotified?:boolean;activeSlot:string|null;shiftEndedAt:string|null}|null}|null>(null);
   const [authErr,setAuthErr]=useState('');
   const [loginUsername,setLoginUsername]=useState('');
   const [loginPassword,setLoginPassword]=useState('');
@@ -177,7 +179,7 @@ export default function Home() {
 
 
   useEffect(()=>{
-    try {return onAuthStateChanged(clientAuth(),u=>{setUser(u);setAuthReady(true);if(!u){setData(null);setShiftSession(null);wasWorkingRef.current=false;dashboardLoadedRef.current=false;tabCacheRef.current.clear();}},()=>{setAuthErr('Không kết nối được với GU VPS. Kiểm tra dịch vụ.');setAuthReady(true);});}
+    try {return onAuthStateChanged(clientAuth(),u=>{setUser(u);setAuthReady(true);if(!u){setData(null);setShiftSession(null);shiftDeadlineRef.current=null;wasWorkingRef.current=false;dashboardLoadedRef.current=false;tabCacheRef.current.clear();}},()=>{setAuthErr('Không kết nối được với GU VPS. Kiểm tra dịch vụ.');setAuthReady(true);});}
     catch(e){setAuthErr(e instanceof Error?e.message:'Lỗi xác thực GU VPS.');setAuthReady(true);}
   },[]);
   useEffect(()=>{if(!toast)return;const id=setTimeout(()=>setToast(''),4800);return()=>clearTimeout(id);},[toast]);
@@ -203,29 +205,41 @@ export default function Home() {
   useEffect(()=>{setProductPreview(null);setCalendarProductPeek(null);setCalendarMatches(null);},[page,inventoryTab,user?.uid,data?.me.uid]);
   const sessionCheck=useCallback(async(loadDashboard=false)=>{
     try{
-      const access=await api<{role:'admin'|'staff';name:string;access:'WORK'|'REGISTER'|'DENIED';message:string|null;shift?:{allowedUntil:string|null;grace:boolean;activeSlot:string|null;shiftEndedAt:string|null}|null}>('v5/session');
+      const access=await api<{role:'admin'|'staff';name:string;access:'WORK'|'REGISTER'|'DENIED';message:string|null;alerts?:ShiftOvertimeAlert[];shift?:{allowedUntil:string|null;grace:boolean;overtime?:boolean;overtimeNotified?:boolean;activeSlot:string|null;shiftEndedAt:string|null}|null}>('v5/session');
+      shiftDeadlineRef.current=access.role==='staff'&&access.access==='WORK'&&access.shift?.allowedUntil?Date.parse(access.shift.allowedUntil):null;
       setShiftSession(access);
       if(access.access==='DENIED'){
         setData(null);tabCacheRef.current.clear();setAuthErr(access.message||'Bạn không có ca làm việc lúc này.');
         await signOut(clientAuth());return false;
       }
       if(access.access==='REGISTER'){
-        // Someone leaving a working shift must be signed out 15 minutes later.
+        // Someone leaving a working shift must be signed out 30 minutes later.
         // A fresh Sunday login may use only the registration screen.
         if(wasWorkingRef.current){
-          setAuthErr('Ca làm đã kết thúc hơn 15 phút. Bạn đã được đăng xuất tự động.');
+          setAuthErr('Ca làm đã kết thúc hoặc hết thời gian gia hạn. Bạn đã được đăng xuất tự động.');
           await signOut(clientAuth());return false;
         }
         dashboardLoadedRef.current=false;tabCacheRef.current.clear();
         setData(null);setPage('shifts');setErr('');return false;
       }
-      if(access.role==='staff')wasWorkingRef.current=true;
+      if(access.role==='staff'){wasWorkingRef.current=true;if(access.shift?.overtime&&!access.shift.overtimeNotified)void api('v5/session',{method:'POST'}).catch(()=>{});}
       if(loadDashboard||!dashboardLoadedRef.current){
         setData(await api<DashboardData>('bootstrap'));dashboardLoadedRef.current=true;setErr('');
       }
       return true;
-    }catch(e){setErr(e instanceof Error?e.message:'Không thể kiểm tra ca làm việc.');return false;}
+    }catch(e){
+      if(shiftDeadlineRef.current!==null&&Date.now()>=shiftDeadlineRef.current){setData(null);tabCacheRef.current.clear();setShiftSession(null);setAuthErr('Đã hết thời gian ca và không xác minh được gia hạn.');await signOut(clientAuth());}
+      else setErr(e instanceof Error?e.message:'Không thể kiểm tra ca làm việc.');return false;
+    }
   },[api]);
+  const [shiftExtending,setShiftExtending]=useState(false);
+  const extendShift=async(alert:ShiftOvertimeAlert,minutes:number)=>{
+    if(shiftExtending)return;
+    setShiftExtending(true);
+    try{await api('shifts',{method:'POST',body:JSON.stringify({action:'EXTEND',weekStart:alert.weekStart,slotKey:alert.slotKey,uid:alert.uid,minutes})});await sessionCheck();setToast('Đã gia hạn ca '+alert.name);}
+    catch(e){setToast(e instanceof Error?e.message:'Không gia hạn được ca');}
+    finally{setShiftExtending(false);}
+  };
   const refresh=useCallback(async()=>{
     setLoading(true);
     tabCacheRef.current.clear();
@@ -236,8 +250,16 @@ export default function Home() {
   useEffect(()=>{if(!user)return;const interval=setInterval(()=>{if(document.visibilityState==='visible'){setClockTick(t=>t+1);void refresh();}},900_000);return()=>clearInterval(interval);},[user,refresh]);
   useEffect(()=>{const timer=setInterval(()=>setMinuteTick(n=>n+1),60_000);return()=>clearInterval(timer);},[]);
   // Check every 20s, not only on refresh. This also signs staff out within 20s
-  // of the 15-minute post-shift grace expiring. Server APIs always enforce it.
+  // of the 30-minute post-shift grace expiring. Server APIs always enforce it.
   useEffect(()=>{if(!user)return;const timer=setInterval(()=>{void sessionCheck();},20_000);return()=>clearInterval(timer);},[user,sessionCheck]);
+  useEffect(()=>{
+    if(!user||shiftSession?.role!=='staff'||shiftSession.access!=='WORK'||!shiftSession.shift?.allowedUntil)return;
+    const delay=Math.max(0,Date.parse(shiftSession.shift.allowedUntil)-Date.now()+50);
+    const timer=setTimeout(()=>void sessionCheck(),delay);
+    const visible=()=>{if(document.visibilityState==='visible')void sessionCheck();};
+    document.addEventListener('visibilitychange',visible);
+    return()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',visible);};
+  },[user,shiftSession?.role,shiftSession?.access,shiftSession?.shift?.allowedUntil,sessionCheck]);
   useEffect(()=>{
     if(!user||page!=='overview')return;
     let cancel=false;
@@ -507,6 +529,9 @@ export default function Home() {
       <GuPwaSetup/>
       <header className="topbar"><div className="topbar-left"><button className="mobile-toggle icon-btn" onClick={()=>setMobileNav(true)} aria-label="Mở menu"><Menu/></button><span className="gu-mobile-brand">GU<span>.</span></span><span className="crumb">GU / Quản lý</span><ChevronRight size={14} color="#b5ada4"/><span className="crumb-current">{nav.find(n=>n.id===page)?.label}</span></div><div className="topbar-right"><span className="today"><CalendarDays size={16}/>{prettyDay(today)}</span><button className="icon-btn refresh-button" title="Tải lại dữ liệu" aria-label="Tải lại dữ liệu" onClick={()=>void refresh()}><RefreshCcw size={17} className={loading?'spin':''}/></button><div className="avatar top-avatar">{initials(data?.me.name||user.email||'A')}</div></div></header>
       <div className="content">
+    {shiftSession.role==='staff'&&shiftSession.shift?.grace&&shiftSession.shift.allowedUntil&&<div className="inline-alert" role="status"><BellRing size={17}/> Ca đã kết thúc. Được tiếp tục làm việc đến {formatVNDateTime(shiftSession.shift.allowedUntil)}.</div>}
+    {shiftSession.role==='admin'&&Boolean(shiftSession.alerts?.length)&&<section className="gu-late-pickup-banner" role="status"><BellRing size={21}/><div className="gu-late-pickup-body"><strong>Nhân viên báo ca đang kéo dài</strong>{shiftSession.alerts?.map(a=><div key={a.slotKey+a.uid}><b>{a.name} · {a.label}</b><p>Hạn truy cập: {formatVNDateTime(a.allowedUntil)}</p>{[15,30,60].map(minutes=><button key={minutes} className="btn btn-white" type="button" disabled={shiftExtending} onClick={()=>void extendShift(a,minutes)}>+{minutes} phút</button>)}</div>)}</div></section>}
+
     {latePickups.length>0&&dismissedPickupSignature!==latePickupSignature&&<section role="status" className="gu-late-pickup-banner" aria-label="Cảnh báo khách quá giờ nhận đồ">
       <BellRing size={21}/><div className="gu-late-pickup-body">
         <strong>{latePickups.length} đơn đã quá giờ hẹn, khách chưa đến lấy hàng</strong>
