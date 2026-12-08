@@ -95,10 +95,10 @@ test('requests-only record and empty weeks cannot grant access or crash admin al
  assert.deepEqual(overtimeAlerts(at('2026-10-26T02:00Z'),r),[]);
 });
 
-test('registration writes preferences only; admin actions and notifications use authenticated server guards',()=>{
+test('registration reconciles future slots; admin actions and notifications use authenticated server guards',()=>{
  const route=readFileSync('src/app/api/shifts/route.ts','utf8');
  const put=route.split('export async function PUT')[1].split('export async function POST')[0];
- assert.match(put,/me.role!=='staff'/);assert.match(put,/tx.set\(ref,\{weekStart:period.weekStart,requests,/);assert.doesNotMatch(put,/tx.set\(ref,\{[^}]*seats:/);
+ assert.match(put,/me.role!=='staff'/);assert.match(put,/reconcileRoster\(record,requests,checkTime\)/);assert.match(put,/tx.set\(ref,\{weekStart:period.weekStart,requests,\.\.\.reconciled,rosterRevision:/);
  const post=route.split('export async function POST')[1];assert.match(post,/me.role!=='admin'/);assert.match(post,/runTransaction/);assert.match(post,/input.revision!==record.rosterRevision/);
  const session=readFileSync('src/app/api/v5/session/route.ts','utf8');assert.match(session,/const me=await staffUser\(req\)/);assert.match(session,/!shift.overtime/);assert.match(session,/SHIFT_OVERTIME_NOTICE/);
  const guard=readFileSync('src/lib/http.ts','utf8');assert.match(guard,/!options\?\.allowSchedule&&!shift.canWork/);

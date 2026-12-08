@@ -16,7 +16,7 @@ export const SHIFT_DEFS = [
 export type ShiftId = typeof SHIFT_DEFS[number]['id'];
 export type ShiftSeat = {uid:string;name:string;registeredAt:string;extendedUntil?:string;overtimeNotifiedAt?:string};
 export type ShiftSeats = Record<string,ShiftSeat[]>;
-export type ShiftWeekRecord = {weekStart:string;seats:ShiftSeats;requests?:ShiftSeats;rosterRevision?:number;updatedAt?:string};
+export type ShiftWeekRecord = {weekStart:string;seats:ShiftSeats;requests?:ShiftSeats;rosterModes?:Record<string,'AUTO'|'MANUAL'>;rosterRevision?:number;updatedAt?:string};
 const VN_OFFSET_MS = 7*60*60*1000;
 const MS_DAY = 24*60*60*1000;
 function dateUTC(day:string){
@@ -112,6 +112,23 @@ export function applyStaffPreference(input:{weekStart:string;requests:ShiftSeats
   next[slot.key]=selected.includes(slot.key)?[...others,{uid:input.uid,name:input.name,registeredAt:previous?.registeredAt||input.now}]:others;
  }
  return next;
+}
+/** Auto-confirm exactly two distinct preferences; never overwrite a manual/legacy
+ * assignment or change a shift whose early-access window has started. */
+export function reconcileRoster(record:ShiftWeekRecord,requests:ShiftSeats,now:Date){
+ const seats={...record.seats},rosterModes={...record.rosterModes};
+ for(const slot of shiftSlots(record.weekStart)){
+  const old=seats[slot.key]||[];
+  if(!rosterModes[slot.key]&&old.length)rosterModes[slot.key]='MANUAL';
+  if(rosterModes[slot.key]==='MANUAL'||now.getTime()>=shiftStartMillis(slot.date,slot.start)-SHIFT_EARLY_MINUTES*60_000)continue;
+  const wanted=[...new Map((requests[slot.key]||[]).map(m=>[m.uid,m])).values()];
+  seats[slot.key]=wanted.length===SHIFT_MAX_STAFF?wanted.map(m=>old.find(o=>o.uid===m.uid)||{uid:m.uid,name:m.name,registeredAt:m.registeredAt}):[];
+  rosterModes[slot.key]='AUTO';
+ }
+ return {seats,rosterModes};
+}
+export function rosterMode(record:ShiftWeekRecord,key:string){
+ return record.rosterModes?.[key]||((record.seats[key]||[]).length?'MANUAL':'AUTO');
 }
 export function replaceAssignedSlot(record:ShiftWeekRecord,key:string,members:ShiftSeat[],now:Date){
  const slot=shiftSlots(record.weekStart).find(s=>s.key===key);

@@ -208,6 +208,7 @@ export default function Home() {
   const calendarScope=new URLSearchParams({start:calendarStart,group:page==='camera-calendar'?'CAMERA':'CLOTHING',q:calendarQuery.trim(),category:calendarCategory,status:calendarStatus,creator:calendarCreator}).toString();
   const calendarFeed=useCalendarScroll(Boolean(user&&data&&['calendar','camera-calendar'].includes(page)),user?.uid||'',calendarScope,JSON.stringify([catalogReload,calendarReload,minuteTick]),api);
   useEffect(()=>{setProductPreview(null);setCalendarProductPeek(null);setCalendarMatches(null);},[page,inventoryTab,user?.uid,data?.me.uid]);
+  const attendanceMinuteRef=useRef('');
   const sessionCheck=useCallback(async(loadDashboard=false)=>{
     try{
       const access=await api<{role:'admin'|'staff';name:string;access:'WORK'|'REGISTER'|'DENIED';message:string|null;alerts?:ShiftOvertimeAlert[];shift?:{allowedUntil:string|null;grace:boolean;overtime?:boolean;overtimeNotified?:boolean;activeSlot:string|null;shiftEndedAt:string|null}|null}>('v5/session');
@@ -227,7 +228,15 @@ export default function Home() {
         dashboardLoadedRef.current=false;tabCacheRef.current.clear();
         setData(null);setPage('shifts');setErr('');return false;
       }
-      if(access.role==='staff'){wasWorkingRef.current=true;if(access.shift?.overtime&&!access.shift.overtimeNotified)void api('v5/session',{method:'POST'}).catch(()=>{});}
+      if(access.role==='staff'){
+        wasWorkingRef.current=true;
+        if(access.shift?.overtime&&!access.shift.overtimeNotified)void api('v5/session',{method:'POST'}).catch(()=>{});
+        // Server validates assigned slot and time; no client-provided minutes.
+        if(access.shift?.activeSlot&&!access.shift.grace&&document.visibilityState==='visible'){
+          const key=(clientAuth().currentUser?.uid||'')+'|'+access.shift.activeSlot+'|'+Math.floor(Date.now()/60_000);
+          if(attendanceMinuteRef.current!==key){attendanceMinuteRef.current=key;void api('shifts/attendance',{method:'POST'}).catch(()=>{if(attendanceMinuteRef.current===key)attendanceMinuteRef.current='';});}
+        }
+      }
       if(loadDashboard||!dashboardLoadedRef.current){
         setData(await api<DashboardData>('bootstrap'));dashboardLoadedRef.current=true;setErr('');
       }
