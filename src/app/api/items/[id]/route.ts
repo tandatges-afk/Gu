@@ -10,7 +10,7 @@ import { validProductImageUrl } from '@/lib/cloudinary-images';
 import {rentalKind} from '@/lib/hourly-pricing';
 import {isCameraCategory,isCameraModel} from '@/lib/camera-rental';
 import {normalizedAngles} from '@/lib/inspection-proof';
-import {DEFAULT_PRODUCT_SIZE,launderingForCategory,isNonLaundryCategory} from '@/lib/product-policies';
+import {DEFAULT_PRODUCT_SIZE,launderingForCategory} from '@/lib/product-policies';
 import { auditInTransaction } from '@/lib/audit';
 import {mayArchiveItem} from '@/lib/inventory-archive-rules';
 export const runtime='nodejs';
@@ -22,7 +22,7 @@ export async function PATCH(req:NextRequest,ctx:{params:Promise<{id:string}>}) {
     const {id}=await ctx.params;
     if(!/^[a-zA-Z0-9]{10,64}$/.test(id))throw new ApiError(400,'Mã sản phẩm không hợp lệ.');
     const b=await jsonBody(req);
-    if(me.role!=='admin' && !['CLEAN','EDIT'].includes(String(b.action)))throw new ApiError(403,'Chỉ Admin được định giá hoặc đổi tình trạng kho.');
+    if(me.role!=='admin' && b.action!=='EDIT')throw new ApiError(403,'Chỉ Admin được định giá hoặc đổi tình trạng kho.');
     const updatingValue=b.action==='SET_VALUE';
     const cleaned=b.action==='CLEAN';
     const editing=b.action==='EDIT';
@@ -49,8 +49,8 @@ export async function PATCH(req:NextRequest,ctx:{params:Promise<{id:string}>}) {
       if(!snap.exists)throw new ApiError(404,'Không tìm thấy sản phẩm.');
       if(snap.data()?.issueOrderId)throw new ApiError(409,'Sản phẩm đang có hồ sơ xử lý, Admin xử lý tại tab Đồ đang xử lý trước.');
       if(!updatingValue&&!editing&&snap.data()?.status==='RENTED')throw new ApiError(409,'Đồ đang cho thuê, chưa thể đổi trạng thái.');
-      if(cleaned&&snap.data()?.status!=='LAUNDRY')throw new ApiError(409,'Chỉ xác nhận đã giặt khi sản phẩm đang giặt.');
-      if(!updatingValue&&!cleaned&&!editing&&snap.data()?.status==='LAUNDRY')throw new ApiError(409,'Đồ đang giặt: phải dùng nút Đã giặt để đưa vào kho.');
+      if(cleaned&&snap.data()?.status!=='LAUNDRY')throw new ApiError(409,'Chỉ đối soát hoàn kho cho sản phẩm thuộc trạng thái giặt cũ.');
+      if(!updatingValue&&!cleaned&&!editing&&snap.data()?.status==='LAUNDRY')throw new ApiError(409,'Sản phẩm tồn từ quy trình cũ: Admin cần đối soát trước khi hoàn kho.');
       if(snap.data()?.archivedAt)throw new ApiError(409,'Sản phẩm đã được lưu trữ, không còn được chỉnh sửa.');
       let patch:Record<string,unknown>;
       if(editing){
@@ -69,7 +69,6 @@ export async function PATCH(req:NextRequest,ctx:{params:Promise<{id:string}>}) {
         if(Boolean(snap.data()?.cameraModel)!==camera)throw new ApiError(409,'Không đổi sản phẩm thường thành máy ảnh hoặc ngược lại. Hãy tạo một sản phẩm máy ảnh riêng.');
         if(camera&&(!isCameraModel(b.cameraModel)||b.cameraModel!==snap.data()?.cameraModel||b.cameraSerial!==snap.data()?.cameraSerial))throw new ApiError(409,'Model và serial đã gắn cố định với mã sản phẩm.');
         const dailyRate=camera?0:rentalKind(category)==='ACCESSORY'?accessoryRate(b.dailyRate):50000;
-        if(!isNonLaundryCategory(category)&&typeof b.requiresLaundry!=='boolean')throw new ApiError(400,'Vui lòng xác nhận việc giặt với trang phục.');
         const requiresLaundry=launderingForCategory(category,b.requiresLaundry===true);
         if(!Array.isArray(b.imagePaths)||b.imagePaths.length>5||b.imagePaths.some((url:unknown)=>typeof url!=='string'||!(snap.data()?.imagePaths||[]).includes(url)&&!validProductImageUrl(url,me.uid,process.env.CLOUDINARY_CLOUD_NAME||'')))throw new ApiError(400,'Ảnh sản phẩm không hợp lệ.');
         patch={name,nameKey,nameSearchBigrams:productSearchBigrams(name),category,size,color,dailyRate,requiresLaundry,imagePaths:b.imagePaths,bufferDays:0};
@@ -84,7 +83,7 @@ export async function PATCH(req:NextRequest,ctx:{params:Promise<{id:string}>}) {
         }
         if(me.role==='admin' && b.replacementValue!==undefined)patch.replacementValue=positiveVnd(b.replacementValue,'Giá trị đền bù');
       }else if(updatingValue)patch={replacementValue:value};
-      else if(cleaned)patch={status:'AVAILABLE',laundryCompletedAt:new Date().toISOString()};
+      else if(cleaned)patch={status:'AVAILABLE',requiresLaundry:false,laundryCompletedAt:new Date().toISOString()};
       else {
         if(snap.data()?.status==='MISSING')throw new ApiError(409,'Đồ thất lạc không thể tự chuyển tình trạng. Admin cần xử lý thu hồi riêng.');
         patch={status};

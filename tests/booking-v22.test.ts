@@ -11,10 +11,10 @@ test('Thuê 1 ngày: ngày nhận = ngày trả, không phát sinh ngày thứ h
   assert.deepEqual(occupiedDays(today,today,0),[today]);
   assert.deepEqual(occupiedDays(today,today,1),[today,addDays(today,1)]);
 });
-test('Giặt sau trả được điều khiển độc lập với ngày đệm',()=>{
-  assert.equal(requiresLaundry({requiresLaundry:true,bufferDays:0}),true);
+test('Không tạo quy trình giặt sau trả, kể cả cờ cũ',()=>{
+  assert.equal(requiresLaundry({requiresLaundry:true,bufferDays:0}),false);
   assert.equal(requiresLaundry({requiresLaundry:false,bufferDays:2}),false);
-  assert.equal(requiresLaundry({bufferDays:1}),true);
+  assert.equal(requiresLaundry({bufferDays:1}),false);
 });
 test('Cả hai chế độ đơn phải rõ ràng; đơn giao ngay chỉ cho phép nhận trong ngày',()=>{
   assert.equal(bookingMode('RESERVE'),'RESERVE');

@@ -182,8 +182,7 @@ export async function PATCH(req:NextRequest,ctx:{params:Promise<{id:string}>}) {
       if(action==='RETURN')itemRefs.forEach((r,i)=>{
         const item={...itemSnaps[i].data()} as InventoryItem;
         const status=postReturnStockStatus(item,inspections[i].status);
-        tx.update(r,{status,currentOrderId:null,expectedReturnDate:null,
-          ...(status==='LAUNDRY'?{laundryStartedAt:now,laundryCompletedAt:null}:{})});
+        tx.update(r,{status,currentOrderId:null,expectedReturnDate:null,requiresLaundry:false});
       });
       if(action==='CANCEL'||action==='RETURN')lockSnaps.forEach((snap,i)=>{if(snap.exists)tx.delete(slots[i]);});
       auditInTransaction(tx,me,`ORDER_${action}`,'order',id,

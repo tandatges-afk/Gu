@@ -60,9 +60,9 @@ export function normalizePhone(value: unknown): string {
   return phone.startsWith('+84') ? '0' + phone.slice(3) : phone.startsWith('84') && phone.length===11 ? '0'+phone.slice(2):phone;
 }
 
-/** New items only require laundry after return when the product is marked so. Legacy bufferDays=1 means laundry. */
+/** Retained for compatibility; the post-return laundry workflow is retired. */
 export function requiresLaundry(item: {requiresLaundry?:boolean; bufferDays?:number}): boolean {
-  return typeof item.requiresLaundry === 'boolean' ? item.requiresLaundry : (item.bufferDays || 0) > 0;
+  return false;
 }
 
 /** Protect Firestore transactions from growing past Firestore's 500-write limit. */
@@ -73,5 +73,5 @@ export function assertSlotCapacity(slotCount:number): void {
 /** One-step post-return stock workflow, with no waiting-for-laundry stage. */
 export function postReturnStockStatus(item: {requiresLaundry?:boolean;bufferDays?:number}, inspection:'OK'|'MISSING'):'MISSING'|'LAUNDRY'|'AVAILABLE' {
   if(inspection==='MISSING')return 'MISSING';
-  return requiresLaundry(item)?'LAUNDRY':'AVAILABLE';
+  return 'AVAILABLE';
 }

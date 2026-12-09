@@ -39,12 +39,12 @@ export async function POST(req:NextRequest){
    });
   }catch{return NextResponse.json({ready:false,hits:[]},{headers:{'Cache-Control':'private,no-store'}});}
   if(!raw.ok)return NextResponse.json({ready:false,hits:[]},{headers:{'Cache-Control':'private,no-store'}});
-  const payload=await raw.json() as {ready?:boolean;hits?:{id:string;score:number}[]};
+  const payload=await raw.json() as {ready?:boolean;hits?:{id:string;score:number;referenceCount?:number}[]};
   if(!payload.ready||!Array.isArray(payload.hits))return NextResponse.json({ready:false,hits:[]});
   const hits=payload.hits.slice(0,8).filter(h=>h&&typeof h.id==='string'&&/^[A-Za-z0-9_-]{10,128}$/.test(h.id)&&Number.isFinite(h.score)&&h.score>=-1&&h.score<=1);
   const unique=[...new Set(hits.map(x=>x.id))];
   const snaps=unique.length?await db().getAll(...unique.map(id=>db().collection('items').doc(id))):[];
   const visible=new Set(snaps.filter(s=>s.exists&&!s.data()?.archivedAt&&(category==='ALL'||s.data()?.category===category)).map(s=>s.id));
-  return NextResponse.json({ready:true,hits:hits.filter(h=>visible.has(h.id))},{headers:{'Cache-Control':'private,no-store'}});
+  return NextResponse.json({ready:true,hits:hits.filter(h=>visible.has(h.id)).map(h=>({id:h.id,score:h.score,referenceCount:Number.isInteger(h.referenceCount)&&Number(h.referenceCount)>0?Number(h.referenceCount):0}))},{headers:{'Cache-Control':'private,no-store'}});
  }catch(e){return handleError(e,'POST /api/v5/visual-ai-search');}
 }

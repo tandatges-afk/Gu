@@ -34,3 +34,17 @@ test('GU v1 separate AI worker uses pretrained CLIP and indexes ONLY product ima
 test('GU v1 version is public-facing 1.0.0 without altering old business IDs',()=>{
  assert.equal(JSON.parse(read('package.json')).version,'1.0.0');
 });
+
+test('AI ranking does not force category quotas or imply an uncalibrated match',()=>{
+ const ui=read('src/components/GuVisualFinder.tsx');
+ const worker=read('visual-ai/worker.py');
+ const api=read('src/app/api/v5/visual-ai-search/route.ts');
+ assert.match(ui,/if\(ai.ready\)aiRanked=ai.hits/);
+ assert.match(ui,/if\(!aiRanked.length\)/);
+ assert.match(ui,/AI chưa sẵn sàng/);
+ assert.doesNotMatch(ui,/món vượt ngưỡng tương đồng/);
+ assert.doesNotMatch(worker,/by_cat/);
+ assert.match(worker,/GU_VISUAL_AI_MIN_SCORE/);
+ assert.match(worker,/reference_counts\[item_id\]/);
+ assert.match(api,/referenceCount/);
+});

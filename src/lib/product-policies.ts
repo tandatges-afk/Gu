@@ -6,7 +6,7 @@ export function isNonLaundryCategory(category:string):boolean{
   return category.trim().toLocaleLowerCase('vi-VN') === 'máy ảnh' || /^phụ\s*kiện$/i.test(category.trim());
 }
 export function launderingForCategory(category:string, selected:boolean):boolean{
-  return isNonLaundryCategory(category) ? false : selected;
+  return false; // GU: no post-return laundry stage.
 }
 export function categorySelectOptions(custom:string[],selected?:string):string[]{
   const hidden = new Set<string>(LEGACY_DEFAULT_CATEGORIES);

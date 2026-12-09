@@ -9,7 +9,7 @@ import { assertText,positiveVnd } from '@/lib/rental';
 import {rentalKind} from '@/lib/hourly-pricing';
 import {isCameraCategory,isCameraModel,normalizedSerial} from '@/lib/camera-rental';
 import {normalizedAngles} from '@/lib/inspection-proof';
-import {DEFAULT_PRODUCT_SIZE,launderingForCategory,isNonLaundryCategory} from '@/lib/product-policies';
+import {DEFAULT_PRODUCT_SIZE,launderingForCategory} from '@/lib/product-policies';
 import {auditInTransaction } from '@/lib/audit';
 import { validProductImageUrl } from '@/lib/cloudinary-images';
 import { HANGER_COUNTER_DOC, nextHangerSequence, formatHangerCode } from '@/lib/hanger-code';
@@ -37,7 +37,6 @@ export async function POST(req:NextRequest) {
     const dailyRate=camera?0:rentalKind(category)==='ACCESSORY'?accessoryRate(b.dailyRate):50000;
     // No selectable buffer: availability is determined by actual reservations and laundry status.
     if(!Array.isArray(b.imagePaths)||b.imagePaths.length>5||b.imagePaths.some(p=>!validProductImageUrl(p,me.uid,process.env.CLOUDINARY_CLOUD_NAME||'')))throw new ApiError(400,'Ảnh phải được tải lên từ tài khoản của bạn (tối đa 5 ảnh).');
-    if(!isNonLaundryCategory(category)&&typeof b.requiresLaundry!=='boolean')throw new ApiError(400,'Vui lòng xác nhận việc giặt với trang phục.');
     const requiresLaundry=launderingForCategory(category,b.requiresLaundry===true);
     const replacementValue=positiveVnd(b.replacementValue,'Giá trị đền bù');
     const skuRef=db().collection('skuIndex').doc(encodeURIComponent(sku));

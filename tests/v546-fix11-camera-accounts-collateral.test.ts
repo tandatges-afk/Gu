@@ -34,7 +34,7 @@ test('CCCD does not offset rent or fees automatically',()=>{
 });
 test('camera physically returned is never automatically moved into laundry, even for old camera configuration',()=>{
  const route=read('src/app/api/v5/orders/[id]/route.ts');
- assert.match(route,/isCameraCategory\(item\.category\)\|\|item\.requiresLaundry===false/);
+ assert.match(route,/condition==='ISSUE'\?'MAINTENANCE':'AVAILABLE'/);
  assert.match(route,/\bcurrentOrderId:id\b/);
 });
 test('new camera deposit requires 18m or CCCD with server side confirmation and accurate refund audit',()=>{

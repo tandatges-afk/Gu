@@ -62,7 +62,7 @@ test('both calendar views have scroll footer, retry, stale lock and clickable ph
  assert.match(ui,/ref=\{calendarFeed.sentinel\}/);assert.match(ui,/onClick=\{calendarFeed.loadMore\}/);assert.match(ui,/onClick=\{calendarFeed.restart\}/);
  assert.match(ui,/className="calendar-item">\{renderCalendarPhoto\(item\)\}/);assert.match(ui,/className="gu-mobile-calendar-product">\{renderCalendarPhoto\(item\)\}/);
  assert.match(ui,/\{renderCalendarPhoto\(calendarProductPeek\)\}/);
- assert.match(ui,/\['calendar','camera-calendar'\]\.includes\(page\)\)\&\&productPreview\&\&<GuProductPhotoPreview/);
+ assert.match(ui,/\['calendar','camera-calendar','orders','reports'\]\.includes\(page\)\)\&\&productPreview\&\&<GuProductPhotoPreview/);
  assert.match(hook,/new IntersectionObserver/);assert.match(hook,/s\.busy/);assert.match(hook,/s\.controller\.abort\(\)/);assert.match(hook,/session\.current!==s/);
  assert.match(ui,/if\(calendarFeed\.stale\)return <button[^>]*disabled/);
 });

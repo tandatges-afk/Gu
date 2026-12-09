@@ -10,7 +10,7 @@ import {productSearchBigrams} from '@/lib/product-search';
 import {isCameraCategory,isCameraModel,normalizedSerial} from '@/lib/camera-rental';
 import {rentalKind} from '@/lib/hourly-pricing';
 import {normalizedAngles} from '@/lib/inspection-proof';
-import {DEFAULT_PRODUCT_SIZE,launderingForCategory,isNonLaundryCategory} from '@/lib/product-policies';
+import {DEFAULT_PRODUCT_SIZE,launderingForCategory} from '@/lib/product-policies';
 import {validProductImageUrl} from '@/lib/cloudinary-images';
 import {validVisualIndexEntries} from '@/lib/visual-index';
 import {HANGER_COUNTER_DOC,nextHangerSequence,formatHangerCode,HANGER_LIMIT} from '@/lib/hanger-code';
@@ -53,7 +53,6 @@ export async function POST(req:NextRequest){
     const cameraModel=camera&&isCameraModel(input.cameraModel)?input.cameraModel:undefined;
     if(camera&&!cameraModel)throw new ApiError(400,'Chọn mẫu Canon EOS R50 hoặc Canon M50.');
     const cameraSerial=camera?normalizedSerial(input.cameraSerial):undefined;
-    if(!isNonLaundryCategory(category)&&typeof input.requiresLaundry!=='boolean')throw new ApiError(400,'Chọn chế độ giặt sau thuê.');
     const replacementValue=positiveVnd(input.replacementValue,'Giá trị đền bù');
     if(!Array.isArray(input.imagePaths)||input.imagePaths.length>5||input.imagePaths.some(p=>!validProductImageUrl(p,me.uid,process.env.CLOUDINARY_CLOUD_NAME||'')))throw new ApiError(400,'Ảnh sản phẩm không hợp lệ (tối đa 5 ảnh từ tài khoản hiện tại).');
     const inspectionAngles=normalizedAngles(input.inspectionAngles);

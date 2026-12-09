@@ -3,7 +3,7 @@ import {Search,Filter} from 'lucide-react';
 import type {InventoryItem} from '@/lib/types';
 import styles from './GuInventoryFilters.module.css';
 type Props={query:string;setQuery:(v:string)=>void;status:'ALL'|InventoryItem['status'];setStatus:(v:Props['status'])=>void;category:string;setCategory:(v:string)=>void;categories:string[];clearError:()=>void};
-const labels:Record<InventoryItem['status'],string>={AVAILABLE:'Sẵn sàng',RENTED:'Đang thuê',LAUNDRY:'Đang giặt',MAINTENANCE:'Bảo trì',MISSING:'Thất lạc'};
+const labels:Record<InventoryItem['status'],string>={AVAILABLE:'Sẵn sàng',RENTED:'Đang thuê',LAUNDRY:'Chờ đối soát kho cũ',MAINTENANCE:'Bảo trì',MISSING:'Thất lạc'};
 export function GuInventoryFilters({query,setQuery,status,setStatus,category,setCategory,categories,clearError}:Props){
  return <div className={styles.filters} aria-label="Bộ lọc kho">
   <label className={styles.search}><Search size={19}/><input type="search" value={query} onChange={e=>{setQuery(e.target.value);clearError();}} placeholder="Tìm sản phẩm" aria-label="Tìm sản phẩm"/></label>

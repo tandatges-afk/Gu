@@ -1,6 +1,6 @@
 import {NextRequest,NextResponse} from 'next/server';
 import {type Query,pgPool} from '@/lib/pg-firestore';
-import {buildSubstringCatalogQuery} from '@/lib/pg-catalog-search';
+import {buildSubstringCatalogQuery,ORDER_VIEWS,type OrderView} from '@/lib/pg-catalog-search';
 import {db} from '@/lib/firebase-admin';
 import {staffUser,handleError,ApiError} from '@/lib/http';
 import {productSearchText,matchesProductSearch} from '@/lib/product-search';
@@ -25,6 +25,10 @@ export async function GET(req:NextRequest){
   const take=Math.max(1,Math.min(50,Number(u.searchParams.get('size'))||30));
   const term=String(u.searchParams.get('q')||'').trim().slice(0,80);
   const mode=u.searchParams.get('field')||'';
+  const orderView=u.searchParams.get('orderView')||'ALL';
+  const orderStatus=u.searchParams.get('orderStatus')||'ALL';
+  if(!['ALL','RESERVED','PICKED_UP','RETURNED','CANCELLED','VOIDED'].includes(orderStatus))throw new ApiError(400,'Trạng thái đơn không hợp lệ.');
+  if(!ORDER_VIEWS.includes(orderView as OrderView))throw new ApiError(400,'Bộ lọc đơn không hợp lệ.');
   const token=String(u.searchParams.get('cursor')||'');
   const requestedRentalGroup=['orders','items'].includes(kind)?u.searchParams.get('rentalGroup')||'ALL':'ALL';
   if(!['ALL','CAMERA','CLOTHING'].includes(requestedRentalGroup))throw new ApiError(400,'Bộ lọc loại đơn không hợp lệ.');
@@ -32,7 +36,7 @@ export async function GET(req:NextRequest){
   const requestedCategory=kind==='items'?String(u.searchParams.get('category')||'ALL'):'ALL';
   if(!['ALL','AVAILABLE','RENTED','LAUNDRY','MAINTENANCE','MISSING'].includes(requestedStatus)||requestedCategory.length>50)throw new ApiError(400,'Bộ lọc kho không hợp lệ.');
   const inventoryMatches=(entry:Record<string,unknown>)=>!entry.archivedAt&&(requestedStatus==='ALL'||entry.status===requestedStatus)&&(requestedCategory==='ALL'||entry.category===requestedCategory)&&(requestedRentalGroup==='ALL'||productGroup(String(entry.category||''))===requestedRentalGroup);
-  if(term&&(kind==='items'||kind==='customers'||kind==='orders')){
+  if((term&&(kind==='items'||kind==='customers'||kind==='orders'))||(kind==='orders'&&(orderView!=='ALL'||orderStatus!=='ALL'))){
    if(kind==='orders'&&me.role!=='admin'&&mode==='history')throw new ApiError(403,'Chỉ Admin được truy xuất lịch sử hoàn tất.');
    // PostgreSQL substring search: names without accents, names containing
    // numbers, partial telephone numbers and partial GU product codes.
@@ -41,15 +45,15 @@ export async function GET(req:NextRequest){
    if(token){
     try{
      const decoded=JSON.parse(Buffer.from(token,'base64url').toString('utf8')) as unknown;
-     if(!Array.isArray(decoded)||decoded.length!==3||decoded[0]!=='contains'||decoded[1]!==kind+':'+term||typeof decoded[2]!=='string'||!/^[\w-]{1,128}$/.test(decoded[2]))throw Error();
+     if(!Array.isArray(decoded)||decoded.length!==3||decoded[0]!=='contains'||decoded[1]!==kind+':'+term+':'+orderView+':'+orderStatus||typeof decoded[2]!=='string'||!/^[\w-]{1,128}$/.test(decoded[2]))throw Error();
      afterId=decoded[2];
     }catch{throw new ApiError(400,'Trang tìm kiếm không hợp lệ. Hãy tìm lại.');}
    }
-   const {sql,params}=buildSubstringCatalogQuery({kind,term,take,afterId,mode,status:requestedStatus,category:requestedCategory,rentalGroup:requestedRentalGroup,activeOrdersOnly:me.role!=='admin'});
+   const {sql,params}=buildSubstringCatalogQuery({kind,term,take,afterId,mode,status:requestedStatus,category:requestedCategory,rentalGroup:requestedRentalGroup,activeOrdersOnly:me.role!=='admin',orderView,orderStatus});
    const response=await pgPool().query<{id:string;data:Record<string,unknown>}>(sql,params);
    const docs=response.rows.slice(0,take);
    const hasMore=response.rows.length>take;
-   const cursor=hasMore&&docs.length?Buffer.from(JSON.stringify(['contains',kind+':'+term,docs.at(-1)!.id])).toString('base64url'):null;
+   const cursor=hasMore&&docs.length?Buffer.from(JSON.stringify(['contains',kind+':'+term+':'+orderView+':'+orderStatus,docs.at(-1)!.id])).toString('base64url'):null;
    return NextResponse.json({kind,results:docs.map(d=>({id:d.id,...d.data})),cursor,hasMore,pageSize:take},
     {headers:{'Cache-Control':'private,no-store'}});
   }

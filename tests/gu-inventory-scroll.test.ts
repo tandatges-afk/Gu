@@ -16,7 +16,7 @@ test('no more or repeated cursor terminates a page sequence',()=>{
 });
 test('inventory UI is separate from customer and order pagination, with retry and scroll observation',()=>{
  const ui=readFileSync('src/app/page.tsx','utf8');const hook=readFileSync('src/components/GuInventoryScroll.tsx','utf8');
- assert.match(ui,/\['customers','orders'\]\.includes\(page\)&&<div className="gu-catalog-pager"/);
+ assert.match(ui,/\['customers','orders'\]\.includes\(page\)&&\(page!=='orders'\|\|taskView==='ALL'\)&&<div className="gu-catalog-pager"/);
  assert.match(ui,/ref=\{inventoryFeed.sentinel\}/);assert.match(ui,/onClick=\{inventoryFeed.loadMore\}/);
  assert.match(hook,/new IntersectionObserver/);assert.match(hook,/s\.busy/);assert.match(hook,/s\.controller\.abort\(\)/);assert.match(hook,/session\.current!==s/);assert.match(hook,/current\.error/);assert.match(hook,/size:'40'/);
 });

@@ -16,15 +16,15 @@ test('no size required for new or edited products, historical size stays compati
  }
  assert.doesNotMatch(src('src/app/page.tsx'),/<Field label="Size">/);
 });
-test('accessories and cameras never enter laundry; clothing still may',()=>{
+test('no category enters laundry after return',()=>{
  for(const name of ['Phụ kiện','Máy ảnh']){
   assert.equal(isNonLaundryCategory(name),true);
   assert.equal(launderingForCategory(name,true),false);
  }
- assert.equal(launderingForCategory('Đầm dạ tiệc',true),true);
+ assert.equal(launderingForCategory('Đầm dạ tiệc',true),false);
  assert.equal(launderingForCategory('Đầm dạ tiệc',false),false);
  for(const file of ['src/app/api/items/route.ts','src/app/api/items/[id]/route.ts'])assert.match(src(file),/launderingForCategory\(category/);
- assert.match(src('src/app/page.tsx'),/!isNonLaundryCategory\(newItem\.category\)/);
+ assert.doesNotMatch(src('src/app/page.tsx'),/Yêu cầu giặt sau thuê/);
 });
 test('photo angle labels are created individually by admin only, no hardcoded defaults',()=>{
  const page=src('src/app/page.tsx');

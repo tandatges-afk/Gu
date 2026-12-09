@@ -10,10 +10,10 @@ test('gia hạn thực hiện qua giao dịch Firestore và khóa lịch từng 
  assert.match(api,/tx\.create\(r,\{orderId:id,itemId:/);
  assert.match(api,/ORDER_EXTEND/);
 });
-test('đã trả mới tự chuyển thẳng Đang giặt; kho không chọn bằng tay',()=>{
+test('trả bình thường về kho; giữ trạng thái bảo trì',()=>{
  assert.match(api,/postReturnStockStatus\(item,inspections\[i\]\.status\)/);
  assert.match(itemApi,/\['AVAILABLE','MAINTENANCE'\]/);
- assert.doesNotMatch(ui,/Đang chờ giặt|Chờ giặt ·/);
+ assert.doesNotMatch(ui,/Quản lý giặt|Yêu cầu giặt sau thuê/);
 });
 test('GU Mobile hiển thị gia hạn và thu tiền theo ngày, không gia hạn sau quá hạn',()=>{
  assert.match(ui,/className="gu-v4-extension"/);

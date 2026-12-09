@@ -7,7 +7,12 @@ export const runtime='nodejs';
 export async function GET(req:NextRequest){
  try{
   const me=await staffUser(req);if(me.role!=='admin')throw new ApiError(403,'Chỉ Admin được xem báo cáo tiền thu.');
-  const now=new Date(),y=now.getUTCFullYear();const start=`${y-4}-01-01`,end=`${y+1}-01-01`;
+  const now=new Date(),y=now.getUTCFullYear();let start=`${y-4}-01-01`,end=`${y+1}-01-01`;
+  const month=new URL(req.url).searchParams.get('month');
+  if(month!==null){
+   if(!/^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(month))throw new ApiError(400,'Tháng báo cáo không hợp lệ.');
+   start=month+'-01';const d=new Date(start+'T00:00:00Z');d.setUTCMonth(d.getUTCMonth()+1);end=d.toISOString().slice(0,10);
+  }
   const [snap,history,migration]=await Promise.all([
     db().collection('cashDaily').orderBy(FieldPath.documentId()).startAt(start).endBefore(end).limit(2001).get(),
     db().collection('cashHistoryDaily').orderBy(FieldPath.documentId()).startAt(start).endBefore(end).limit(2001).get(),

@@ -201,9 +201,11 @@ class Engine:
         regions = target_regions(parse_image(data), category)
         q_vectors = self.image_features(regions)
         scored = {}
+        reference_counts = {}
         for item_id, url, cat, v in vectors:
             if category != 'ALL' and cat != category:
                 continue
+            reference_counts[item_id] = reference_counts.get(item_id, 0) + 1
             dots = q_vectors @ v
             # Whole image is preferred for catalog photographs, regions help
             # retrieve tops/bottoms from photos containing multiple garments.
@@ -212,24 +214,15 @@ class Engine:
             if prev is None or score > prev[0]:
                 scored[item_id] = (score, cat)
         ranked = sorted(((item_id, val[0], val[1]) for item_id, val in scored.items()), key=lambda x: (-x[1], x[0]))
-        # Balanced ALL results: one outfit should not crowd out other garments.
-        if category == 'ALL':
-            top = []
-            by_cat = {}
-            for row in ranked:
-                if by_cat.get(row[2], 0) >= 3:
-                    continue
-                top.append(row)
-                by_cat[row[2]] = by_cat.get(row[2], 0) + 1
-                if len(top) == 8:
-                    break
-            for row in ranked:
-                if len(top) >= 8:
-                    break
-                if row not in top:
-                    top.append(row)
-            ranked = top
-        return {'ready': True, 'hits': [{'id': item_id, 'score': round(score, 5)} for item_id, score, _ in ranked[:8]], 'indexedPhotos': len(vectors)}
+        # No category quota: rank the actual nearest candidates. A cutoff must be
+        # calibrated on GU labeled queries; raw cosine is not a probability.
+        raw_min = os.environ.get('GU_VISUAL_AI_MIN_SCORE', '').strip()
+        if raw_min:
+            cutoff = float(raw_min)
+            if not -1 <= cutoff <= 1:
+                raise ValueError('Invalid configured AI cutoff')
+            ranked = [row for row in ranked if row[1] >= cutoff]
+        return {'ready': True, 'hits': [{'id': item_id, 'score': round(score, 5), 'referenceCount': reference_counts[item_id]} for item_id, score, _ in ranked[:8]], 'indexedPhotos': len(vectors)}
 
 
 class Handler(BaseHTTPRequestHandler):
