@@ -29,6 +29,7 @@ export function GuVisualFinder({api,onChoose,active=true,isAdmin=false,available
  const [copyNote,setCopyNote]=useState('');const [results,setResults]=useState<Hit[]>([]);
  const [loading,setLoading]=useState(false);
  const [searchSource,setSearchSource]=useState<"AI"|"FALLBACK"|null>(null);
+ const [aiEngine,setAiEngine]=useState<"FASHION_V4"|"CLIP"|null>(null);
  const [availabilityLoading,setAvailabilityLoading]=useState(false);const [availability,setAvailability]=useState<Record<string,VisualAvailabilityState>>({});
  const [availabilityError,setAvailabilityError]=useState('');const [note,setNote]=useState('');
  const [category,setCategory]=useState('ALL');
@@ -39,7 +40,7 @@ export function GuVisualFinder({api,onChoose,active=true,isAdmin=false,available
  const [preview,setPreview]=useState<string|null>(null);
  useEffect(()=>{if(!file){setPreview(null);return;}const url=URL.createObjectURL(file);setPreview(url);return()=>URL.revokeObjectURL(url);},[file]);
  const chooseFile=(next:File|null,retainOriginal=false)=>{
-  token.current++;setLoading(false);setAvailabilityLoading(false);setCropOpen(false);if(!retainOriginal)setOriginalFile(next);setFile(next);setSearchSource(null);setChosen(null);setResults([]);setAvailability({});setNote('');setAvailabilityError('');
+  token.current++;setLoading(false);setAvailabilityLoading(false);setCropOpen(false);if(!retainOriginal)setOriginalFile(next);setFile(next);setSearchSource(null);setAiEngine(null);setChosen(null);setResults([]);setAvailability({});setNote('');setAvailabilityError('');
  };
  const loadIndex=async(force=false):Promise<IndexRow[]>=>{
   if(!force&&indexRef.current&&Date.now()-indexRef.current.checked<5*60_000)return indexRef.current.rows;
@@ -65,23 +66,25 @@ export function GuVisualFinder({api,onChoose,active=true,isAdmin=false,available
    if(mime){const blob=await clip.getType(mime);chooseFile(new File([blob],'anh-dan.'+(mime.split('/')[1]||'png'),{type:mime}));return;}}
    throw Error('Clipboard chưa có ảnh.');}catch(e){setNote(e instanceof Error?e.message:'Không thể dán ảnh.');}};
  const scan=async()=>{
-  if(!file)return;const seq=++token.current;setLoading(true);setSearchSource(null);setAvailability({});setAvailabilityError('');setResults([]);setChosen(null);setNote('');
+  if(!file)return;const seq=++token.current;setLoading(true);setSearchSource(null);setAiEngine(null);setAvailability({});setAvailabilityError('');setResults([]);setChosen(null);setNote('');
   try{
    // Genuine image-model inference on the VPS is opt-in, with a graceful
    // fallback to the existing browser descriptor when the worker is offline.
    // No UI switches, chatbot, or extra employee actions are introduced.
+   let engine:"FASHION_V4"|"CLIP"|null=null;
    let aiRanked:{id:string;score:number;referenceCount?:number}[]|null=null;
    try{
     const optimized=await preparePhonePhoto(file);
-    const ai=await api<{ready:boolean;hits:{id:string;score:number;referenceCount?:number}[]}>(
+    const ai=await api<{ready:boolean;engine?:"FASHION_V4"|"CLIP";hits:{id:string;score:number;referenceCount?:number}[]}>(
      'v5/visual-ai-search?category='+encodeURIComponent(category),
      {method:'POST',body:optimized,headers:{'Content-Type':optimized.type}}
     );
     if(ai.ready)aiRanked=ai.hits;
+    if(ai.ready)engine=ai.engine||null;
    }catch{/* AI service disabled, unindexed or unavailable: use the proven finder. */}
    if(seq!==token.current)return;
    if(aiRanked){
-    setSearchSource('AI');
+    setSearchSource('AI');setAiEngine(engine);
     if(!aiRanked.length){setNote('AI không tìm được ứng viên phù hợp. Thử ảnh cắt sát trang phục hoặc chọn đúng danh mục.');return;}
     const response=await api<{results:InventoryItem[]}>('catalog?kind=items&ids='+encodeURIComponent(aiRanked.map(x=>x.id).join(',')));
     const byId=new Map(response.results.map(item=>[item.id,item]));
@@ -128,6 +131,7 @@ export function GuVisualFinder({api,onChoose,active=true,isAdmin=false,available
   {file&&<><small>Ảnh mẫu: {file.name}</small><div className={styles.actions}><button type="button" className="btn btn-white" disabled={loading||!preview} onClick={()=>setCropOpen(v=>!v)}>Khoanh vùng trang phục</button>{originalFile&&file!==originalFile&&<button type="button" className="btn btn-white" disabled={loading} onClick={()=>chooseFile(originalFile,true)}>Dùng ảnh gốc</button>}</div>{cropOpen&&preview&&<GuVisualCrop file={file} preview={preview} onCrop={cropped=>chooseFile(cropped,true)} onClose={()=>setCropOpen(false)}/>}</>}
   {note&&<p className={styles.note} role="status"><AlertCircle size={16}/>{note}</p>}
   {availabilityError&&<div className="inline-alert danger-alert" role="alert">{availabilityError} <button type="button" className="btn btn-white" onClick={()=>void loadAvailability(results.map(r=>r.item),token.current)}>Thử lại</button></div>}
+  {searchSource==='AI'&&aiEngine&&<p className={styles.note} role="status">{aiEngine==='FASHION_V4'?'FashionCLIP V4 · Kết quả cần đối chiếu':'CLIP · Kết quả cần đối chiếu'}</p>}
   {searchSource==='FALLBACK'&&<p className={styles.note} role="status">AI chưa sẵn sàng — đang dùng tìm ảnh dự phòng.</p>}
   {!!results.length&&<div className={styles.toolbar}><strong>{results.length} {searchSource==='AI'?'ứng viên AI cần đối chiếu':'ứng viên từ tìm ảnh dự phòng'}</strong><button className="btn btn-white" type="button" disabled={availabilityLoading} onClick={()=>void loadAvailability(results.map(r=>r.item),token.current)}><RefreshCcw size={15}/> Cập nhật tình trạng</button></div>}
   <div className={styles.grid} aria-live="polite">{results.map(({item,distance,referenceCount,aiCandidate},i)=><button key={item.id} className={styles.result} type="button" onClick={()=>{setChosen(item);if(previewableProductPhotos(item.imagePaths).length)setPhotoItem(item);onChoose?.(item);}}><ProductImage paths={item.imagePaths}/>

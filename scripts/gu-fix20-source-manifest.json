@@ -143,6 +143,7 @@
     "src/lib/usage-metrics.ts",
     "src/lib/v5-review-pricing.ts",
     "src/lib/v5-server.ts",
+    "src/lib/visual-ai-engine.ts",
     "src/lib/visual-availability.ts",
     "src/lib/visual-image.ts",
     "src/lib/visual-index.ts",
