@@ -377,6 +377,19 @@ export default function Home() {
   };
   const openTaskOrders=(view:'PICKUP_TODAY'|'RETURN_TODAY'|'OVERDUE')=>{setPage('orders');setOrderView('ALL');setOrderStatus('ALL');setCatalogCursor(null);setQuery('');setTaskView(view);setQuickOrderOpen(false);};
   const openOrderView=(view:OrderView)=>{setPage('orders');setTaskView('ALL');setOrderStatus('ALL');setOrderView(view);setQuery('');setCatalogCursor(null);setCatalogData(null);setQuickOrderOpen(false);};
+  // Reuse the existing server-backed order views; never widen Admin permissions.
+  const openMobileQuickView=(view:string)=>{
+    if(!data)return;
+    if(view==='CLOSE'&&data.me.role!=='admin')return;
+    if(view==='OVERDUE')openTaskOrders('OVERDUE');
+    else if(view==='RENTED'||view==='ISSUES'||view==='CLOSE')openOrderView(view);
+    else if(view==='CALENDAR'){
+      setPage('calendar');setQuery('');setTaskView('ALL');setQuickOrderOpen(false);
+      setCalendarCategory('ALL');setCalendarStatus('ALL');setCalendarCreator('ALL');setCalendarQuery('');setCalendarStart(vietnamToday());
+    }else return;
+    setMobileNav(false);
+    window.scrollTo({top:0,behavior:'auto'});
+  };
   const orderViews:{view:OrderView;label:string}[]=[{view:'ALL',label:'Đơn gần đây'},{view:'HELD',label:'Đang giữ'},{view:'WALK_IN',label:'Chờ bàn giao'},{view:'RENTED',label:'Đơn đang thuê'},{view:'ISSUES',label:'Đơn xử lý'},...(data?.me.role==='admin'?[{view:'CLOSE' as const,label:'Chốt đơn'},{view:'RETURNED' as const,label:'Đã trả'}]:[])];
   const filteredItems=inventoryFeed.items.filter(i=>!i.archivedAt);
   const filteredCustomers=(page==='customers'&&catalogData?.kind==='customers'?catalogData.results as Customer[]:customers).filter(c=>!query||search(c.name+' '+c.phone)||Boolean(query.replace(/\D/g,'')&&c.phone.replace(/\D/g,'').includes(query.replace(/\D/g,''))));
@@ -633,6 +646,18 @@ export default function Home() {
       </div>
     </main>
     <nav className="gu-main-bottom-nav" aria-label="Điều hướng GU trên điện thoại">
+      <div className="gu-bottom-quick-view">
+        <ListTodo size={18} aria-hidden="true"/>
+        <select aria-label="Xem nhanh lịch và đơn thuê" value="" disabled={!data} onChange={e=>openMobileQuickView(e.currentTarget.value)}>
+          <option value="" disabled>Xem nhanh lịch và đơn thuê</option>
+          <option value="RENTED">ĐƠN ĐANG THUÊ</option>
+          <option value="OVERDUE">ĐƠN TRỄ HẸN</option>
+          <option value="ISSUES">ĐƠN XỬ LÝ</option>
+          {data?.me.role==='admin'&&<option value="CLOSE">CHỐT ĐƠN</option>}
+          <option value="CALENDAR">TẤT CẢ LỊCH THUÊ</option>
+        </select>
+        <ChevronDown size={17} aria-hidden="true"/>
+      </div>
       <button type="button" aria-current={page==='overview'?'page':undefined} onClick={()=>{setPage('overview');setQuery('');setMobileNav(false);}}><LayoutDashboard size={21}/><span>Hôm nay</span></button>
       <button type="button" aria-current={page==='calendar'?'page':undefined} onClick={()=>{setPage('calendar');setQuery('');setMobileNav(false);}}><CalendarDays size={21}/><span>Lịch thuê</span></button>
       <button type="button" className="gu-mobile-create" aria-label="Tạo đơn mới" onClick={()=>openBooking('PICKUP')}><Plus size={25}/><span>Tạo đơn</span></button>
