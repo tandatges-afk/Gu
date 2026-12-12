@@ -172,6 +172,7 @@
     "tests/gu-v1-visual-ai.test.ts",
     "tests/gu-v3-finance.test.ts",
     "tests/gu-v32-early-pickup.test.ts",
+    "tests/gu-v4-draft-quick-view.test.ts",
     "tests/gu-v4-mobile-quick-view.test.ts",
     "tests/gu-v535-beta3-build-regression.test.ts",
     "tests/gu-v535-upgrade.test.ts",
