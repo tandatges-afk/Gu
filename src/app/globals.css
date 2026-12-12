@@ -1524,3 +1524,6 @@ button.calendar-cell.gu-calendar-pickup-late{background:#f0eafa!important;border
 @media(max-width:550px){.gu-settlement-roadmap{grid-template-columns:1fr;gap:5px}.gu-settlement-roadmap>span{text-align:left;padding:8px 10px}}
 
 .gu-no-show-review{display:grid;gap:10px;padding:12px 14px;border:1px solid #e2e5e8;border-radius:12px;background:#f7f8fa;color:#52616e}.gu-no-show-review p{margin:0;font-size:12px;line-height:1.6}.gu-no-show-review .btn{justify-self:start}
+
+/* Multi-draft list: mobile readable, no horizontal scrolling. */
+.gu-draft-list{display:grid;gap:12px}.gu-draft-hint{margin:0;color:#676d65;line-height:1.55}.gu-draft-new,.gu-draft-entry-actions{display:flex;flex-wrap:wrap;gap:8px}.gu-draft-entry{display:grid;gap:7px;border:1px solid #e6e9e5;border-radius:12px;padding:14px;background:#fbfcfa;overflow-wrap:anywhere;min-width:0}.gu-draft-entry-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:5px}.gu-draft-entry-head strong{font-size:15px;color:#253e33}.gu-draft-entry-head span,.gu-draft-entry small{color:#626e63;font-size:11px}.gu-draft-entry-actions .btn{flex:1;min-height:44px}.gu-draft-note{white-space:pre-wrap;max-height:5em;overflow:auto}

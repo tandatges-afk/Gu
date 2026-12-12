@@ -26,7 +26,7 @@ function addPackageHours(pickup:string,hours:number):string{
  if(!Number.isFinite(date.getTime()))return pickup;
  return new Date(date.getTime()+hours*3600000).toISOString().slice(0,16);
 }
-export type BookingDraft={customerId:string;selected:string[];pickupAt:string;name:string;phone:string;note:string;quickCustomer:boolean;cameraPackageHours:CameraPackageHours|'';rentalDaysSelected:number;returnOverride:string};
+export type BookingDraft={customerId:string;selected:string[];pickupAt:string;name:string;phone:string;note:string;quickCustomer:boolean;cameraPackageHours:CameraPackageHours|'';rentalDaysSelected:number;returnOverride:string;customerDisplayName?:string;customerDisplayPhone?:string;returnDisplay?:string;itemDisplayNames?:string[]};
 export function GuV5Booking({items,customers,api,initial,onClose,onSuccess,onCustomerCreated,onCreated,mode='RESERVE',rentalGroup,draft,onSaveDraft,availableCategories=[]}:{items:InventoryItem[];customers:Customer[];api:ApiCall;initial:{customerId:string;itemIds:string[];note:string;pickupDate?:string;returnDate?:string;pickupHour?:string;returnHour?:string};onClose:()=>void;onSuccess:(message:string)=>Promise<void>;onCustomerCreated:()=>Promise<void>;onCreated?:(id:string)=>void;mode?:'RESERVE'|'PICKUP';rentalGroup:RentalGroup;draft?:BookingDraft;onSaveDraft?:(value:BookingDraft)=>void;availableCategories?:string[]}){
  const [customerId,setCustomerId]=useState(draft?.customerId??initial.customerId);
  const [selected,setSelected]=useState<string[]>((draft?.selected??initial.itemIds).filter(id=>{const item=items.find(i=>i.id===id);return !item||productGroup(item.category)===rentalGroup;}));
@@ -143,6 +143,7 @@ export function GuV5Booking({items,customers,api,initial,onClose,onSuccess,onCus
     <label className={ui.field}><span>Chọn khách hàng</span>
      <select className="input" value={customerId} onChange={e=>{setCustomerId(e.target.value);setQuickCustomer(false);}}>
       <option value="">Chọn khách đã có</option>
+      {draft?.customerId===customerId&&customerId&&draft?.customerDisplayName&&!customers.some(c=>c.id===customerId)&&!people.some(c=>c.id===customerId)&&<option value={customerId}>{draft?.customerDisplayName} · {draft?.customerDisplayPhone}</option>}
       {[...customers,...people.filter(p=>!customers.some(x=>x.id===p.id))].map(c=><option key={c.id} value={c.id}>{c.name} · {c.phone}</option>)}
      </select>
     </label>
@@ -184,6 +185,6 @@ export function GuV5Booking({items,customers,api,initial,onClose,onSuccess,onCus
 <GuSecureUpload purpose="reservation" draftId={paymentDraftId} onUploaded={setReservationProofId} label="Chụp chứng từ tiền thuê đã nhận"/></section>}
   <label className={`${ui.field} ${ui.noteField}`}><span>Ghi chú đơn</span><input className="input" value={note} onChange={e=>setNote(e.target.value)}/></label>
   {incomplete&&<p className="gu-booking-blockers" role="status">{incomplete}</p>}
-  <div className={`modal-actions ${ui.actions}`}>{onSaveDraft&&<button type="button" className="btn btn-white" disabled={busy||Boolean(checkingItem)||Boolean(reservationProofId)} onClick={()=>onSaveDraft({customerId,selected,pickupAt,name,phone,note,quickCustomer,cameraPackageHours,rentalDaysSelected,returnOverride})}>Lưu nháp</button>}<button type="button" className="btn btn-white" onClick={onClose}>Đóng</button><button type="submit" className="btn btn-dark" disabled={busy||Boolean(checkingItem)}>{busy?'Đang tạo…':needsPrepay?'Thu tiền thuê & giữ lịch':'Tiếp tục · Chụp bàn giao'}</button></div>
+  <div className={`modal-actions ${ui.actions}`}>{onSaveDraft&&<button type="button" className="btn btn-white" disabled={busy||Boolean(checkingItem)||Boolean(reservationProofId)} onClick={()=>{const c=[...customers,...people].find(x=>x.id===customerId);onSaveDraft({customerId,selected,pickupAt,name,phone,note,quickCustomer,cameraPackageHours,rentalDaysSelected,returnOverride,customerDisplayName:quickCustomer?name:c?.name||(draft?.customerId===customerId?draft?.customerDisplayName:''),customerDisplayPhone:quickCustomer?phone:c?.phone||(draft?.customerId===customerId?draft?.customerDisplayPhone:''),returnDisplay:scheduledReturnAt,itemDisplayNames:selected.slice(0,3).map(id=>available.find(i=>i.id===id)?.name||id)});}}>{draft?'Cập nhật nháp':'Lưu nháp'}</button>}<button type="button" className="btn btn-white" onClick={onClose}>Đóng</button><button type="submit" className="btn btn-dark" disabled={busy||Boolean(checkingItem)}>{busy?'Đang tạo…':needsPrepay?'Thu tiền thuê & giữ lịch':'Tiếp tục · Chụp bàn giao'}</button></div>
  </form>;
 }

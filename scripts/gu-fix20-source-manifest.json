@@ -74,6 +74,7 @@
     "src/components/GuVisualFinder.tsx",
     "src/lib/audit.ts",
     "src/lib/auth-errors.ts",
+    "src/lib/booking-drafts.ts",
     "src/lib/booking-rules.ts",
     "src/lib/booking-server.ts",
     "src/lib/bulk-inventory-rules.ts",

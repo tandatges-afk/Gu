@@ -1,24 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {loadDraftStore,writeDraftStore,saveDraftEntry,removeDraftEntry,MAX_DRAFTS,type DraftEntry} from '../src/lib/booking-drafts.ts';
 const page=readFileSync('src/app/page.tsx','utf8');
-const nav=page.split('<nav className="gu-main-bottom-nav"')[1].split('</nav>')[0];
-const open=page.split('const openSavedDraft=')[1].split('// Reuse the existing')[0];
-test('mobile draft shortcut always displays count and routes to the saved form',()=>{
- assert.ok(nav.includes('<option value="DRAFT">ĐƠN NHÁP ({hasSavedDraft?1:0})</option>'));
- assert.ok(nav.includes('Xem nhanh · Có 1 đơn nháp'));
- assert.ok(page.includes("if(view==='DRAFT'){openSavedDraft();return;}"));
- assert.ok(page.includes('Boolean(user&&savedDraft?.uid===user.uid)'));
-});
-test('resume draft restores original group and mode and checks current owner',()=>{
- assert.ok(open.includes('!user||!savedDraft||savedDraft.uid!==user.uid'));
- assert.ok(open.includes('Chưa có đơn nháp trong phiên này.'));
- for(const statement of ['setMobileNav(false)','setQuickOrderOpen(false)','setBookingMode(savedDraft.mode)','setBookingGroup(savedDraft.group)','setResumeDraft(true)',"openModal('booking')"])assert.ok(open.includes(statement));
- assert.ok(page.includes('draft={resumeDraft&&savedDraft&&savedDraft.uid===user?.uid?savedDraft.value:undefined}'));
-});
-test('overview and order management expose the same shortcut; session lifecycle stays unchanged',()=>{
- assert.equal((page.match(/onClick=\{openSavedDraft\}/g)||[]).length,3);
- assert.ok(page.includes('useEffect(()=>{setSavedDraft(null);setResumeDraft(false);},[user?.uid])'));
- assert.ok(page.includes('if(resumeDraft)setSavedDraft(null)'));
- assert.ok(page.includes('Thay thế đơn nháp đang lưu?'));
-});
+const form=readFileSync('src/components/GuV5Booking.tsx','utf8');
+const entry=(id:string):DraftEntry=>({id,group:'CLOTHING',mode:'RESERVE',updatedAt:'2026-12-12T00:00:00Z',value:{customerId:'c',selected:['i'],pickupAt:'2026-12-12T10:00',name:'',phone:'',note:id,quickCustomer:false,cameraPackageHours:'',rentalDaysSelected:1,returnOverride:''}});
+const memory=()=>{const m=new Map<string,string>();return {getItem:(k:string)=>m.get(k)??null,setItem:(k:string,v:string)=>{m.set(k,v)},removeItem:(k:string)=>{m.delete(k)}}};
+test('four drafts coexist, editing one replaces only itself, deleting one leaves the others',()=>{let a:DraftEntry[]=[];for(const id of ['1','2','3','4'])a=saveDraftEntry(a,entry(id));assert.deepEqual(a.map(d=>d.id),['4','3','2','1']);a=saveDraftEntry(a,{...entry('2'),mode:'PICKUP'});assert.equal(a.length,4);assert.equal(a[0].mode,'PICKUP');a=removeDraftEntry(a,'3');assert.deepEqual(a.map(d=>d.id),['2','4','1']);});
+test('same-tab refresh restores draft data, switching user or logout removes it',()=>{const st=memory();writeDraftStore(st,{uid:'a',entries:[entry('1'),entry('2')]});assert.equal(loadDraftStore(st,'a')?.entries.length,2);assert.deepEqual(loadDraftStore(st,'b')?.entries,[]);assert.deepEqual(loadDraftStore(st,'a')?.entries,[]);writeDraftStore(st,{uid:'a',entries:[entry('3')]});assert.equal(loadDraftStore(st,null),null);assert.deepEqual(loadDraftStore(st,'a')?.entries,[]);});
+test('maximum drafts cannot silently replace others',()=>{const a=Array.from({length:MAX_DRAFTS},(_,i)=>entry(String(i)));assert.equal(saveDraftEntry(a,entry('new')),a);assert.equal(saveDraftEntry(a,entry('1')).length,MAX_DRAFTS);});
+test('mobile and desktop use same count and open a list, not single draft',()=>{assert.ok(page.includes('<option value="DRAFT">ĐƠN NHÁP ({draftCount})</option>'));assert.ok(page.includes("if(view==='DRAFT'){openSavedDraft();return;}"));assert.ok(page.includes('Xem nhanh · Có ${draftCount} đơn nháp'));assert.equal((page.match(/onClick=\{openSavedDraft\}/g)||[]).length,3);assert.ok(page.includes("openModal('drafts')"));assert.ok(page.includes('savedDrafts.map(entry=>'));});
+test('open and delete target only selected draft; successful order consumes only its draft',()=>{assert.ok(page.includes('setEditingDraftId(entry.id)'));assert.ok(page.includes('draft={savedDraft?.value}'));assert.ok(page.includes('removeDraftEntry(savedDrafts,id)'));assert.ok(page.includes('removeDraftEntry(savedDrafts,editingDraftId)'));assert.ok(page.includes('setEditingDraftId(null);const actualMode'));assert.ok(page.includes("window.confirm('Xóa đơn nháp này?"));assert.ok(form.includes('customerDisplayName:quickCustomer?name'));assert.ok(form.includes('returnDisplay:scheduledReturnAt'));});
