@@ -420,20 +420,6 @@ export default function Home() {
     if(!savedDrafts.some(d=>d.id===id)||!window.confirm('Xóa đơn nháp này? Không ảnh hưởng các đơn khác.'))return;
     updateDrafts(removeDraftEntry(savedDrafts,id));
   };
-  // Reuse the existing server-backed order views; never widen Admin permissions.
-  const openMobileQuickView=(view:string)=>{
-    if(!data)return;
-    if(view==='DRAFT'){openSavedDraft();return;}
-    if(view==='CLOSE'&&data.me.role!=='admin')return;
-    if(view==='OVERDUE')openTaskOrders('OVERDUE');
-    else if(view==='RENTED'||view==='ISSUES'||view==='CLOSE')openOrderView(view);
-    else if(view==='CALENDAR'){
-      setPage('calendar');setQuery('');setTaskView('ALL');setQuickOrderOpen(false);
-      setCalendarCategory('ALL');setCalendarStatus('ALL');setCalendarCreator('ALL');setCalendarQuery('');setCalendarStart(vietnamToday());
-    }else return;
-    setMobileNav(false);
-    window.scrollTo({top:0,behavior:'auto'});
-  };
   const orderViews:{view:OrderView;label:string}[]=[{view:'ALL',label:'Đơn gần đây'},{view:'HELD',label:'Đang giữ'},{view:'WALK_IN',label:'Chờ bàn giao'},{view:'RENTED',label:'Đơn đang thuê'},{view:'ISSUES',label:'Đơn xử lý'},...(data?.me.role==='admin'?[{view:'CLOSE' as const,label:'Chốt đơn'},{view:'RETURNED' as const,label:'Đã trả'}]:[])];
   const filteredItems=inventoryFeed.items.filter(i=>!i.archivedAt);
   const filteredCustomers=(page==='customers'&&catalogData?.kind==='customers'?catalogData.results as Customer[]:customers).filter(c=>!query||search(c.name+' '+c.phone)||Boolean(query.replace(/\D/g,'')&&c.phone.replace(/\D/g,'').includes(query.replace(/\D/g,''))));
@@ -580,19 +566,7 @@ export default function Home() {
     <aside className={'sidebar '+(mobileNav?'sidebar-open':'')}>
       <div className="brand"><span className="brandmark"><Sparkles size={22}/></span><span>GU<span className="brand-accent">.</span><small>THUÊ ĐỒ XINH</small></span></div>
       <div className="workspace"><div className="workspace-logo">GU</div><div className="workspace-copy"><strong>GU - Thuê đồ xinh</strong><span>Hệ thống cửa hàng <CheckCircle2 size={12}/></span></div><MoreHorizontal size={17} color="#948c83"/></div>
-      <div className="gu-bottom-quick-view">
-        <ListTodo size={18} aria-hidden="true"/>
-        <select aria-label="Xem nhanh lịch và đơn thuê" value="" disabled={!data} onChange={e=>openMobileQuickView(e.currentTarget.value)}>
-          <option value="" disabled>{draftCount?`Xem nhanh · Có ${draftCount} đơn nháp`:'Xem nhanh lịch và đơn thuê'}</option>
-          <option value="DRAFT">ĐƠN NHÁP ({draftCount})</option>
-          <option value="RENTED">ĐƠN ĐANG THUÊ</option>
-          <option value="OVERDUE">ĐƠN TRỄ HẸN</option>
-          <option value="ISSUES">ĐƠN XỬ LÝ</option>
-          {data?.me.role==='admin'&&<option value="CLOSE">CHỐT ĐƠN</option>}
-          <option value="CALENDAR">TẤT CẢ LỊCH THUÊ</option>
-        </select>
-        <ChevronDown size={17} aria-hidden="true"/>
-      </div>
+
       <div className="nav-heading">QUẢN LÝ</div>
       <nav className="navigation" aria-label="Điều hướng quản lý GU">{navSections.map(group=><div className="gu-nav-section" key={group.label}><div className="gu-nav-section-title">{group.label}</div>{group.ids.filter(id=>data?.me.role==='admin'||!['reviews','reports','staff','audit','system'].includes(id)).map(id=>{const item=nav.find(n=>n.id===id)!;const Icon=item.icon;return <button type="button" key={id} aria-current={page===id?'page':undefined} className={'nav-link '+(page===id?'nav-active':'')} onClick={()=>{setPage(id);setQuery('');setTaskView('ALL');setMobileNav(false);}}><Icon size={19} strokeWidth={1.9}/><span>{item.label}</span>{page===id&&<span className="active-line"/>}</button>;})}</div>)}</nav>
       <div className="sidebar-spacer"/>
@@ -707,6 +681,8 @@ export default function Home() {
       <button type="button" aria-current={page==='calendar'?'page':undefined} onClick={()=>{setPage('calendar');setQuery('');setMobileNav(false);}}><CalendarDays size={21}/><span>Lịch thuê</span></button>
       <button type="button" className="gu-mobile-create" aria-label="Tạo đơn mới" onClick={()=>openBooking('PICKUP')}><Plus size={25}/><span>Tạo đơn</span></button>
       <button type="button" aria-current={page==='orders'?'page':undefined} onClick={()=>{openOrderView('ALL');setMobileNav(false);}}><ShoppingBag size={21}/><span>Đơn thuê</span></button>
+      <button type="button" aria-label="Xem nhanh đơn thuê" aria-expanded={quickOrderOpen}
+        onClick={()=>setQuickOrderOpen(true)}><ListTodo size={21}/><span>Xem nhanh</span></button>
       <button type="button" aria-expanded={mobileNav} aria-label="Mở tất cả chức năng" onClick={()=>setMobileNav(true)}><Menu size={21}/><span>Thêm</span></button>
     </nav>
 
