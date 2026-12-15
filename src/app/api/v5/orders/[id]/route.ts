@@ -93,6 +93,7 @@ export async function PATCH(req:NextRequest,ctx:{params:Promise<{id:string}>}){
   const b=await jsonBody(req);const action=String(b.action||'');
   if(!['HANDOVER','RECEIVE','APPROVE_RETURN','VOID','PAY','CANCEL','EXTEND','ADD_ITEMS','HANDOVER_EXTRA','AUTO_RESOLVE_CAMERA_LATE','REVIEW_PHOTOS','REFUND_RETURN','REFUND_RESERVATION','APPLY_SURCHARGE','RETURN_COLLATERAL','RESOLVE_ISSUE','FINALIZE_LEGACY_RETURN'].includes(action))throw new ApiError(400,'Thao tác không hợp lệ.');
   if(['VOID','CANCEL','APPROVE_RETURN','AUTO_RESOLVE_CAMERA_LATE','REVIEW_PHOTOS','REFUND_RETURN','REFUND_RESERVATION'].includes(action))requireAdmin(me);
+  if(action==='ARCHIVE_COMPLETED')requireAdmin(me);
   if(action==='RESOLVE_ISSUE')requireAdmin(me);
   if(['PAY','EXTEND','ADD_ITEMS'].includes(action))requirePcStaff(me);
   const ref=db().collection('orders').doc(id);const job=db().collection('mobileJobs').doc(id);
@@ -114,7 +115,7 @@ export async function PATCH(req:NextRequest,ctx:{params:Promise<{id:string}>}){
      return; // previous transaction already committed the order and its cash ledger
     }
    }
-   if((['CANCELLED','VOIDED'].includes(order.status)&&!(order.status==='CANCELLED'&&order.cancelReason==='NO_SHOW'&&action==='VOID'&&me.role==='admin'&&order.paid===0))||(order.status==='RETURNED'&&!['PAY','VOID','AUTO_RESOLVE_CAMERA_LATE','REVIEW_PHOTOS','REFUND_RETURN','REFUND_RESERVATION','APPLY_SURCHARGE','RETURN_COLLATERAL','RESOLVE_ISSUE','FINALIZE_LEGACY_RETURN'].includes(action)))throw new ApiError(409,'Đơn đã đóng.');
+   if((['CANCELLED','VOIDED'].includes(order.status)&&!(order.status==='CANCELLED'&&order.cancelReason==='NO_SHOW'&&action==='VOID'&&me.role==='admin'&&order.paid===0))||(order.status==='RETURNED'&&!['PAY','VOID','AUTO_RESOLVE_CAMERA_LATE','REVIEW_PHOTOS','REFUND_RETURN','REFUND_RESERVATION','APPLY_SURCHARGE','RETURN_COLLATERAL','RESOLVE_ISSUE','FINALIZE_LEGACY_RETURN','ARCHIVE_COMPLETED'].includes(action)))throw new ApiError(409,'Đơn đã đóng.');
    if(hasPendingIssues(order)&&['PAY','VOID','REFUND_RETURN','APPLY_SURCHARGE','REVIEW_PHOTOS'].includes(action))throw new ApiError(409,'Còn đồ đang xử lý. Chốt chi phí trước khi quyết toán.');
    const itemRefs=order.lines.map(l=>db().collection('items').doc(l.itemId));
    if(action==='HANDOVER'){
@@ -398,6 +399,16 @@ export async function PATCH(req:NextRequest,ctx:{params:Promise<{id:string}>}){
     });
     queueSensitiveEvidenceCleanup(tx,id,now);
     release?.();tx.set(job,{stage:'DONE',updatedAt:now},{merge:true});
+   }else if(action==='ARCHIVE_COMPLETED'){
+    if(order.status!=='RETURNED')throw new ApiError(409,'Chỉ lưu trữ đơn đã nhận trả hoàn tất.');
+    if(order.adminArchivedAt)throw new ApiError(409,'Đơn này đã được lưu trữ.');
+    if(order.returnStage==='AWAITING_ADMIN'||order.photoReviewStatus==='PENDING'||order.cameraLateFeePending||hasPendingIssues(order)||order.pendingExtraItemIds?.length)
+      throw new ApiError(409,'Đơn còn hậu kiểm, phí máy ảnh hoặc sản phẩm cần xử lý. Hãy hoàn tất trước khi lưu trữ.');
+    const outstanding=Math.max(0,order.total+(order.compensationTotal||0)+(order.otherFeeTotal||0)+(order.lateFeeTotal||0)-(order.paid||0));
+    if(outstanding>0||Number(order.refundPending||0)>0)throw new ApiError(409,'Đơn còn khoản thu/hoàn chưa đối soát. Hoàn tất sổ quỹ trước khi lưu trữ.');
+    if(['CASH','CCCD'].includes(order.handoverDepositKind||'')&&!order.collateralReturnedAt)
+      throw new ApiError(409,'Đơn còn tiền cọc hoặc CCCD chưa được xác nhận hoàn trả.');
+    tx.update(ref,{adminArchivedAt:now,adminArchivedBy:me.uid,adminArchivedByName:me.name,updatedAt:now,history:[...order.history,{action:'ADMIN_ARCHIVE_COMPLETED',by:me.uid,at:now,detail:'Admin lưu trữ đơn đã hoàn tất; giữ nguyên toàn bộ giao dịch và lịch sử tài chính.'}]});
    }else if(action==='VOID'||action==='CANCEL'){
     if(action==='CANCEL'&&order.status!=='RESERVED')throw new ApiError(409,'Đơn đã giao, chỉ Admin được hủy có kiểm nhận vật lý.');
     if(action==='VOID'&&order.clothingPriceVersion===CLOTHING_PRICE_V3&&order.status!=='RESERVED')throw new ApiError(409,'Đơn V3 đã giao không được hủy để tránh mất lịch sử cọc và hồ sơ xử lý.');

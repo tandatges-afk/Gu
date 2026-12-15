@@ -20,7 +20,10 @@ export function buildSubstringCatalogQuery(input:{kind:SubstringKind;term:string
  const fields=kind==='orders'?"data->>'customerName',data->>'code'":kind==='items'?"data->>'name',data->>'size',data->>'color',data->>'category'":"data->>'name'";
  const folded=`translate(lower(concat_ws(' ',${fields})), $2, $3)`;
  let filter='collection=$1';
- if(kind==='orders'&&!term)filter+=' AND $2::text IS NOT NULL AND $3::text IS NOT NULL';
+ if(kind==='orders'){
+  filter+=" AND coalesce(data->>'adminArchivedAt','')=''";
+  if(!term)filter+=' AND $2::text IS NOT NULL AND $3::text IS NOT NULL';
+ }
  const needles:string[]=[];
  if(mode!=='code'&&normalized)needles.push(`${folded} LIKE ${bind('%'+normalized+'%')}`);
  if(kind==='items'&&code)needles.push(`lower(coalesce(data->>'hangerCode','')) LIKE ${bind('%'+code+'%')}`);

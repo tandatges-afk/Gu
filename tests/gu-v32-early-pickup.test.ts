@@ -18,5 +18,5 @@ test('V3 early pickup uses actual duration, multiple lines, and rejects over 30 
  assert.throws(()=>expectedReturnAfterHandover(order,'2026-11-01T03:00:00.000Z'));
 });
 test('order view filtering precedes pagination and preserves staff history restriction',()=>{
- const {sql,params}=buildSubstringCatalogQuery({kind:'orders',term:'',take:40,orderView:'HELD',activeOrdersOnly:true});assert.match(sql,/WALK_IN/);assert.match(sql,/status' IN/);assert.match(sql,/LIMIT \$4/);assert.equal(params.at(-1),41);assert.match(orderViewPredicate('ISSUES'),/PENDING/);assert.throws(()=>orderViewPredicate('DROP TABLE'));
+ const {sql,params}=buildSubstringCatalogQuery({kind:'orders',term:'',take:40,orderView:'HELD',activeOrdersOnly:true});assert.match(sql,/WALK_IN/);assert.match(sql,/status' IN/);assert.match(sql,/adminArchivedAt/);assert.match(sql,/LIMIT \$4/);assert.equal(params.at(-1),41);assert.match(orderViewPredicate('ISSUES'),/PENDING/);assert.throws(()=>orderViewPredicate('DROP TABLE'));
 });

@@ -64,7 +64,7 @@ export async function GET(req:NextRequest){
    const snaps=await db().getAll(...unique.slice(i,i+100).map(id=>db().collection('orders').doc(id)));
    orders.push(...snaps.filter(d=>d.exists).map(d=>({id:d.id,...d.data()} as RentalOrder)));
   }
-  return NextResponse.json({orders:orders.filter(o=>me.role==='admin'||o.status!=='RETURNED'&&(o.status!=='CANCELLED'||o.cancelReason==='NO_SHOW')&&o.status!=='VOIDED'),start},
+  return NextResponse.json({orders:orders.filter(o=>!o.adminArchivedAt&&(me.role==='admin'||o.status!=='RETURNED'&&(o.status!=='CANCELLED'||o.cancelReason==='NO_SHOW')&&o.status!=='VOIDED')),start},
    {headers:{'Cache-Control':'private, no-store'}});
  }catch(e){return handleError(e,'GET /api/calendar');}
 }
