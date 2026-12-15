@@ -193,7 +193,7 @@ export async function GET(req:NextRequest){
       for(const [idx,doc] of scan.docs.entries()){
         lastDocId=doc.id;lastValue=String(doc.get(field)||'');
         const entry=doc.data();
-        if((me.role==='admin'||!['RETURNED','CANCELLED','VOIDED'].includes(String(entry.status)))&&
+        if(!entry.adminArchivedAt&&(me.role==='admin'||!['RETURNED','CANCELLED','VOIDED'].includes(String(entry.status)))&&
           (requestedRentalGroup==='CAMERA'?orderGroup({rentalGroup:entry.rentalGroup,lines:Array.isArray(entry.lines)?entry.lines:[]})==='CAMERA':orderGroup({rentalGroup:entry.rentalGroup,lines:Array.isArray(entry.lines)?entry.lines:[]})!=='CAMERA')){
           matches.push({id:doc.id,...entry});
           if(matches.length>=take){hasMore=idx<scan.docs.length-1||scan.size===100;break;}
@@ -211,7 +211,7 @@ export async function GET(req:NextRequest){
   // Archived stock retains its original AVAILABLE status in historical Firestore
   // documents. Exclude it before reporting the number of visible results.
   if(kind==='items')docs=docs.filter(d=>!d.data().archivedAt);
-  if(kind==='orders'&&me.role!=='admin')docs=docs.filter(d=>!['RETURNED','CANCELLED','VOIDED'].includes(String(d.data().status)));
+  if(kind==='orders')docs=docs.filter(d=>!d.data().adminArchivedAt&&(me.role==='admin'||!['RETURNED','CANCELLED','VOIDED'].includes(String(d.data().status))));
   const last=snapshot.docs.slice(0,take).at(-1);
   const cursor=snapshot.size>take&&last?Buffer.from(JSON.stringify([String(last.get(field)||''),last.id])).toString('base64url'):null;
   return NextResponse.json({kind,results:docs.map(d=>({id:d.id,...d.data()})),cursor,hasMore:Boolean(cursor),pageSize:take,

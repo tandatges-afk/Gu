@@ -93,3 +93,14 @@ test('Admin camera overtime is included once in total, not added as separate lat
  assert.match(route,/lateFeeTotal:0,rentalDays:actualBlocks/);
  assert.match(route,/\+\(order\.lateFeeTotal\|\|0\)-\(order\.paid\|\|0\)/);
 });
+
+test('Admin may archive only fully reconciled completed orders without deleting financial records',()=>{
+ assert.match(route,/if\(action==='ARCHIVE_COMPLETED'\)requireAdmin\(me\)/);
+ assert.match(route,/if\(order\.status!=='RETURNED'\)throw new ApiError\(409/);
+ assert.match(route,/order\.cameraLateFeePending\|\|hasPendingIssues\(order\)/);
+ assert.match(route,/outstanding>0\|\|Number\(order\.refundPending\|\|0\)>0/);
+ assert.match(route,/adminArchivedAt:now,adminArchivedBy:me\.uid/);
+ assert.match(route,/ADMIN_ARCHIVE_COMPLETED/);
+ assert.doesNotMatch(route,/tx\.delete\(ref\)/);
+ assert.match(ui,/act\('ARCHIVE_COMPLETED'\)/);
+});
