@@ -36,17 +36,17 @@
   },
   "dependencies": {
     "lucide-react": "^0.468.0",
-    "next": "^16.0.0",
+    "next": "16.5.1",
+    "pg": "^8.13.3",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0",
-    "pg": "^8.13.3"
+    "react-dom": "^19.2.0"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "@types/pg": "^8.11.11",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
-    "typescript": "^5.8.0",
-    "@types/pg": "^8.11.11"
+    "typescript": "^5.8.0"
   },
   "engines": {
     "node": "22.x"
